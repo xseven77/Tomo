@@ -156,23 +156,8 @@ enum AgentInstallGuideCatalog {
                 tagline: "Google Antigravity 多智能体协同开发套件与 IDE",
                 summary: "Google Antigravity 是面向多智能体协同的高阶开发工具与 IDE。Tomo 通过解析原子步骤日志（transcript.jsonl）实现精确到思考、执行与确认状态的同步。",
                 integrationMechanism: "通过读取 ~/.gemini/antigravity/ 活跃会话流与任务索引自动接入。",
-                methods: [
-                    AgentInstallMethod(
-                        title: "官方安装脚本 / CLI (推荐)",
-                        kind: .command,
-                        command: "curl -fsSL https://antigravity.google.com/install.sh | bash",
-                        urlString: nil,
-                        note: "安装后提供 agy 命令行工具与 agentapi 服务。"
-                    ),
-                    AgentInstallMethod(
-                        title: "下载 Antigravity 桌面 IDE",
-                        kind: .download,
-                        command: nil,
-                        urlString: "https://antigravity.google.com",
-                        note: "下载 Antigravity.app 并安装至 /Applications/ 目录。"
-                    )
-                ],
-                documentationURLString: "https://antigravity.google.com"
+                methods: [],
+                documentationURLString: nil
             )
 
         case .pi:
@@ -325,7 +310,6 @@ struct AgentHookManager {
             homeDirectory.appendingPathComponent(".local/share/fnm/current/bin").path,
             homeDirectory.appendingPathComponent(".local/share/fnm/aliases/default/bin").path,
             homeDirectory.appendingPathComponent(".fnm/current/bin").path,
-            homeDirectory.appendingPathComponent(".gemini/antigravity/bin").path,
         ]
 
         // 动态扫描 NVM 安装的所有 Node 版本 bin 目录（优先检测最新版本）
@@ -367,19 +351,11 @@ struct AgentHookManager {
     }
 
     func locateExecutable(for agentID: AgentID) -> URL? {
-        if agentID == .antigravity {
-            let candidate = homeDirectory.appendingPathComponent(".gemini/antigravity/bin/agentapi")
-            if fileManager.isExecutableFile(atPath: candidate.path) {
-                return candidate
-            }
-        }
-
         let executable: String
         switch agentID {
         case .codex: executable = "codex"
         case .hermes: executable = "hermes"
         case .deepseekHarness: executable = "dsh"
-        case .antigravity: executable = "agy"
         case .pi: executable = "pi"
         case .cline: executable = "cline"
         default: return nil
@@ -426,11 +402,6 @@ struct AgentHookManager {
             paths = [
                 "/Applications/Hermes.app",
                 homeDirectory.appendingPathComponent("Applications/Hermes.app").path,
-            ]
-        case .antigravity:
-            paths = [
-                "/Applications/Antigravity.app",
-                homeDirectory.appendingPathComponent("Applications/Antigravity.app").path,
             ]
         case .cline:
             paths = [

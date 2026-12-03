@@ -1037,33 +1037,28 @@ final class OAuthCallbackServer: @unchecked Sendable {
 
 enum OAuthCallbackProvider {
     case codex
-    case gemini
 
     var assetDirectory: String {
         switch self {
         case .codex: "openai"
-        case .gemini: "google-gemini"
         }
     }
 
     var pageTitle: String {
         switch self {
         case .codex: "ChatGPT 连接成功 · Tomo"
-        case .gemini: "Gemini 连接成功 · Tomo"
         }
     }
 
     var subtitle: String {
         switch self {
         case .codex: "Tomo 已连接你的 OpenAI ChatGPT 账号。"
-        case .gemini: "Tomo 已连接你的 Google Gemini 账号。"
         }
     }
 
     var hint: String {
         switch self {
         case .codex: "你可以关闭此页面，返回菜单栏查看 5 小时额度、周额度和重置券。"
-        case .gemini: "你可以关闭此页面，返回 Tomo 查看 5 小时额度、周额度和可用模型。"
         }
     }
 }

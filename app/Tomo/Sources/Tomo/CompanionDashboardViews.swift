@@ -86,55 +86,6 @@ struct CompanionDashboardView: View {
             )
         }
 
-        if let connection = multiAgentSettings.selectedGeminiConnection {
-            let isConnected = connection.authenticationState == .connected
-            let statusText: String = if !isConnected {
-                "需要登录"
-            } else if connection.rateLimitState == "account_validation_required" {
-                "需要验证 Google 账号"
-            } else if connection.rateLimitState == "rate_limited" {
-                "限流冷却中"
-            } else if connection.rateLimitState == "quota_unavailable" {
-                "额度暂不可用"
-            } else {
-                "额度已同步"
-            }
-            let plan = connection.resolvedPlanDisplayName
-            let planBadgeColor: Color = if connection.rateLimitState == "account_validation_required" {
-                .codexAmber
-            } else if plan == "Google AI Ultra" {
-                .purple
-            } else if plan == "Antigravity Free" {
-                .codexGreen
-            } else if plan == "套餐状态未知" {
-                .codexMuted
-            } else {
-                .codexBlue
-            }
-            let userName = connection.displayName ?? (connection.email?.components(separatedBy: "@").first ?? "Google 用户")
-            let userEmail = connection.email ?? "Google 账号"
-            return DashboardProviderContext(
-                asset: .googleGemini,
-                title: userName,
-                subtitle: userEmail,
-                badge: plan,
-                badgeColor: planBadgeColor,
-                statusText: statusText,
-                statusColor: isConnected && connection.rateLimitState == "normal" ? .codexGreen : .codexAmber,
-                summaryText: "Google AI Studio",
-                accountLinkTitle: "Google AI Studio",
-                accountLinkURL: DashboardProviderLinks.geminiConsole,
-                officialLinkHelp: "打开 Google AI Studio 控制台",
-                officialLinkURL: DashboardProviderLinks.geminiConsole,
-                syncState: isConnected ? "成功" : "未授权",
-                syncedAt: connection.lastValidatedAt ?? connection.createdAt,
-                isRefreshing: store.isUnifiedRefreshing,
-                emphasizesAccountLink: false,
-                syncColor: nil,
-                syncStateSymbol: nil
-            )
-        }
-
         let snapshot = displayedCodexSnapshot
         return DashboardProviderContext(
             asset: .codex,
@@ -181,7 +132,7 @@ struct CompanionDashboardView: View {
     }
 
     private var showsCompanionAccountRow: Bool {
-        (isCodexConnected || multiAgentSettings.selectedGeminiConnection != nil) && !hasSelectedAPIKeyProvider
+        isCodexConnected && !hasSelectedAPIKeyProvider
     }
 
     private var reminderAccount: String {
@@ -201,8 +152,7 @@ struct CompanionDashboardView: View {
     private var showsCodexSubscriptionExpiryReminder: Bool {
         guard isCodexConnected else { return false }
         guard multiAgentSettings.selectedDeepSeekConnection == nil,
-              multiAgentSettings.selectedOpenCodeConnection == nil,
-              multiAgentSettings.selectedGeminiConnection == nil else { return false }
+              multiAgentSettings.selectedOpenCodeConnection == nil else { return false }
         let snapshot = displayedCodexSnapshot
         return snapshot.showsSubscriptionExpiryReminder
             && dismissedPeriods[reminderAccount] != snapshot.subscriptionActiveUntilISO
@@ -536,7 +486,6 @@ struct CompanionDashboardView: View {
             multiAgentSettings.selectedDeepSeekConnection?.balance.map { String(describing: $0.total) } ?? "",
             multiAgentSettings.selectedOpenCodeConnection?.authenticationState.rawValue ?? "",
             multiAgentSettings.selectedOpenCodeConnection?.availableModelCount.map(String.init) ?? "",
-            multiAgentSettings.selectedGeminiConnection?.authenticationState.rawValue ?? "",
             multiAgentSettings.selectedCodexAccount?.authenticationState.rawValue ?? "",
         ].joined(separator: "-")
     }
@@ -586,8 +535,6 @@ struct CompanionDashboardView: View {
                     connection: connection,
                     onShowModels: { openCodeModels = connection.availableModelIDs }
                 )
-            } else if let connection = multiAgentSettings.selectedGeminiConnection {
-                GeminiDashboardCard(connection: connection)
             } else if isCodexConnected {
                 quotaSection
             } else {
@@ -763,18 +710,6 @@ private struct DashboardConnectionSwitcher: View {
                     selected: store.isSelected(connection),
                     credential: .apiKey(connection.authenticationState == .connected ? .codexGreen : .codexAmber),
                     action: { store.selectOpenCodeConnection(connection) }
-                )
-            }
-            if let connection = store.geminiConnections.first(where: { store.connectionKey(for: $0) == key }) {
-                return ConnectionSwitcherItem(
-                    key: key,
-                    asset: .googleGemini,
-                    title: "Gemini",
-                    subtitle: connection.email ?? connection.displayName ?? connection.label,
-                    color: accentColor,
-                    selected: store.isSelected(connection),
-                    credential: .account(geminiQuotaColor(for: connection)),
-                    action: { store.selectGeminiConnection(connection) }
                 )
             }
             return nil
@@ -1034,16 +969,6 @@ extension DashboardConnectionSwitcher {
         guard let usage = connection.usage else { return .codexMuted }
         let remainingPercent = Int((usage.primaryWindow.percent * 100).rounded())
 
-        return QuotaHealthLevel.from(ratio: Double(remainingPercent) / 100).color
-    }
-
-    private func geminiQuotaColor(for connection: GeminiAccountConnection) -> Color {
-        guard connection.authenticationState == .connected else { return .codexRed }
-        // Match ChatGPT: prefer the five-hour quota, falling back to the weekly quota.
-        guard let ratio = connection.geminiFiveHourRemaining ?? connection.geminiWeeklyRemaining else {
-            return .codexMuted
-        }
-        let remainingPercent = Int((ratio * 100).rounded())
         return QuotaHealthLevel.from(ratio: Double(remainingPercent) / 100).color
     }
 
@@ -1317,212 +1242,6 @@ private struct QuotaProgressRing: View {
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: size, height: size)
-    }
-}
-
-private struct GeminiDashboardCard: View {
-    let connection: GeminiAPIConnection
-
-    private var fiveHourWindow: UsageWindow? {
-        guard let frac = connection.geminiFiveHourRemaining else { return nil }
-        let remaining = Int(round(frac * 100))
-        return UsageWindow(
-            label: "5小时额度",
-            remaining: remaining,
-            total: 100,
-            resetsAt: ""
-        )
-    }
-
-    private var weeklyWindow: UsageWindow? {
-        guard let frac = connection.geminiWeeklyRemaining else { return nil }
-        let remaining = Int(round(frac * 100))
-        return UsageWindow(
-            label: "本周额度",
-            remaining: remaining,
-            total: 100,
-            resetsAt: ""
-        )
-    }
-
-    private var fiveHourHealthColor: Color {
-        guard let window = fiveHourWindow else { return .codexMuted }
-        return QuotaHealthLevel.from(window: window, isLoggedIn: connection.authenticationState == .connected).color
-    }
-
-    private var weeklyHealthColor: Color {
-        guard let window = weeklyWindow else { return .codexMuted }
-        // ChatGPT uses blue to distinguish the secondary weekly window.
-        return fiveHourWindow != nil ? .codexBlue
-            : QuotaHealthLevel.from(window: window, isLoggedIn: connection.authenticationState == .connected).color
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Quota Section Header
-            HStack(alignment: .firstTextBaseline) {
-                Text("额度")
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer(minLength: 6)
-                Text("5小时 / 周 双周期配额")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Color.codexMuted)
-                    .lineLimit(1)
-            }
-
-            // Quota Ring Cards (Exact Codex style with individual reset times)
-            if let short = fiveHourWindow, let weekly = weeklyWindow {
-                HStack(spacing: 8) {
-                    QuotaRingCard(
-                        window: short,
-                        tint: fiveHourHealthColor,
-                        resetTime: connection.geminiFiveHourResetDesc,
-                        resetReferenceDate: connection.lastValidatedAt ?? connection.createdAt
-                    )
-                    .frame(maxWidth: .infinity)
-
-                    QuotaRingCard(
-                        window: weekly,
-                        tint: weeklyHealthColor,
-                        resetTime: connection.geminiWeeklyResetDesc,
-                        resetReferenceDate: connection.lastValidatedAt ?? connection.createdAt
-                    )
-                    .frame(maxWidth: .infinity)
-                }
-                .padding(.top, 6)
-
-                // Claude & GPT sub-quota
-                if let cFiveHour = connection.claudeGptFiveHourRemaining,
-                   let cWeekly = connection.claudeGptWeeklyRemaining {
-                    HStack(spacing: 8) {
-                        let short = UsageWindow(label: "Claude / GPT 5h", remaining: Int(round(cFiveHour * 100)),
-                                                total: 100, resetsAt: "")
-                        let weekly = UsageWindow(label: "Claude / GPT 周", remaining: Int(round(cWeekly * 100)),
-                                                 total: 100, resetsAt: "")
-                        CompactVerticalQuotaPill(
-                            window: short,
-                            tint: QuotaHealthLevel.from(window: short, isLoggedIn: connection.authenticationState == .connected).color
-                        )
-                        CompactVerticalQuotaPill(window: weekly, tint: .codexBlue)
-                    }
-                    .padding(.top, 6)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 7) {
-                        Image(systemName: connection.rateLimitState == "account_validation_required"
-                            ? "person.crop.circle.badge.exclamationmark"
-                            : (connection.rateLimitState == "unauthorized" ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.circle"))
-                        Text(connection.rateLimitState == "account_validation_required"
-                            ? "此账号需要先完成 Google 验证"
-                            : (connection.rateLimitState == "unauthorized"
-                                ? "请重新登录以读取 Antigravity 额度"
-                                : "Antigravity 远端额度暂不可用"))
-                    }
-                    if connection.rateLimitState == "account_validation_required",
-                       let message = connection.accountEligibilityMessage, !message.isEmpty {
-                        Text(message)
-                            .font(.system(size: 9))
-                            .foregroundStyle(Color.codexMuted)
-                    }
-                    if connection.rateLimitState == "account_validation_required",
-                       let rawURL = connection.accountValidationURL,
-                       let url = URL(string: rawURL) {
-                        Button("验证 Google 账号") { NSWorkspace.shared.open(url) }
-                            .buttonStyle(CodexPressableStyle(cornerRadius: 6))
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                }
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Color.codexAmber)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 12)
-                .background(Color.codexAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                .padding(.top, 6)
-            }
-
-            // If connection is rate limited, show amber warning
-            if connection.rateLimitState == "rate_limited" {
-                HStack(spacing: 4) {
-                    Circle().fill(Color.codexAmber).frame(width: 6, height: 6)
-                    Text("API 限流冷却中")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(Color.codexAmber)
-                }
-                .padding(.top, 8)
-            }
-
-            Label(
-                connection.rateLimitState == "normal"
-                    ? "通过账号 OAuth 直连同步 Antigravity 额度与套餐状态"
-                    : "额度数据仅来自账号 OAuth 远端接口，不读取 Antigravity Desktop",
-                systemImage: connection.rateLimitState == "normal" ? "checkmark.shield" : "exclamationmark.shield"
-            )
-                .font(.system(size: 9))
-                .foregroundStyle(Color.codexMuted)
-                .padding(.top, 14)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-enum GeminiQuotaResetFormatter {
-    static func displayText(_ raw: String?, now: Date = Date()) -> String? {
-        guard let resetDate = resetDate(raw, now: now) else { return raw?.isEmpty == false ? "重置时间待更新" : nil }
-        return QuotaResetFormatter.countdown(to: resetDate, now: now)
-    }
-
-    static func absoluteText(
-        _ raw: String?,
-        now: Date = Date(),
-        timeZone: TimeZone = .current
-    ) -> String? {
-        guard let resetDate = resetDate(raw, now: now) else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy年MM月dd日 HH:mm:ss"
-        return formatter.string(from: resetDate)
-    }
-
-    static func resetDate(_ raw: String?, now: Date) -> Date? {
-        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return nil
-        }
-        if let date = isoDate(raw) { return date }
-        guard let duration = duration(in: raw) else { return nil }
-        return now.addingTimeInterval(duration)
-    }
-
-    private static func duration(in raw: String) -> TimeInterval? {
-        let days = component(in: raw, pattern: #"(\d+)\s*(?:days?|天)"#)
-        let hours = component(in: raw, pattern: #"(\d+)\s*(?:hours?|小时)"#)
-        let minutes = component(in: raw, pattern: #"(\d+)\s*(?:minutes?|分钟|分)"#)
-        let seconds = component(in: raw, pattern: #"(\d+)\s*(?:seconds?|秒)"#)
-        guard days != nil || hours != nil || minutes != nil || seconds != nil else { return nil }
-        return TimeInterval(days ?? 0) * 86_400
-            + TimeInterval(hours ?? 0) * 3_600
-            + TimeInterval(minutes ?? 0) * 60
-            + TimeInterval(seconds ?? 0)
-    }
-
-    private static func isoDate(_ raw: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        if let date = formatter.date(from: raw) { return date }
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: raw)
-    }
-
-    private static func component(in raw: String, pattern: String) -> Int? {
-        guard let match = raw.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else {
-            return nil
-        }
-        return String(raw[match])
-            .components(separatedBy: CharacterSet.decimalDigits.inverted)
-            .first(where: { !$0.isEmpty })
-            .flatMap(Int.init)
     }
 }
 
@@ -3107,71 +2826,6 @@ private struct TaskStackView: View {
     }
 }
 
-private struct QuotaRingCard: View {
-    let window: UsageWindow
-    let tint: Color
-    var resetTime: String? = nil
-    var resetReferenceDate: Date = .now
-
-    private var hasResetTime: Bool { resetTime?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle().stroke(Color.codexTrack, lineWidth: 4.5)
-                    Circle()
-                        .trim(from: 0, to: window.percent)
-                        .stroke(tint, style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                }
-                .frame(width: 38, height: 38)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(window.percentText)
-                        .font(.system(size: 18, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.codexInk)
-                    Text(window.label == "周额度" ? "本周" : window.label)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.codexMuted)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 10)
-            .padding(.bottom, hasResetTime ? 8 : 10)
-
-            if hasResetTime, let resetTime {
-                CodexDivider()
-
-                HStack(spacing: 4) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 8.5))
-                        .foregroundStyle(Color.codexMuted)
-                    QuotaResetTimeView(
-                        resetsAt: resetTime,
-                        provider: .gemini,
-                        date: GeminiQuotaResetFormatter.resetDate(resetTime, now: resetReferenceDate)
-                    )
-                        .font(.system(size: 10))
-                        .foregroundStyle(Color.codexMuted)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 24)
-                .background(Color.codexMist.opacity(0.35))
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: hasResetTime ? 78 : 61, alignment: .leading)
-        .background(Color.codexCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.codexLine, lineWidth: 0.7))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}
-
 private struct DashboardProviderContext {
     let asset: BrandAssetID
     let title: String
@@ -3202,8 +2856,6 @@ private enum DashboardProviderLinks {
     static let codexUsage = URL(string: "https://chatgpt.com/codex/settings/usage")!
     static let deepSeekUsage = URL(string: "https://platform.deepseek.com/usage")!
     static let openCodeConsole = URL(string: "https://opencode.ai")!
-    static let geminiConsole = URL(string: "https://aistudio.google.com")!
-    static let geminiUsage = URL(string: "https://console.cloud.google.com/billing")!
 }
 
 private struct SyncFooterView: View {

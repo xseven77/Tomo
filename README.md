@@ -15,7 +15,7 @@ Agent 的任务状态、桌面宠物和本地 LLM 网关放在随时看得见的
 
 ## 主要能力
 
-- **供应商额度监控**：统一接入 Codex (OpenAI) OAuth、Google Gemini OAuth、DeepSeek 与
+- **供应商额度监控**：统一接入 Codex (OpenAI) OAuth、DeepSeek 与
   OpenCode (Go/Zen) API Key，统一刷新、按账号轮播展示额度、余额、重置券与订阅周期。
 - **Agent 活动监测**：被动只读感知 Codex、DeepSeek Harness (DSH)、Hermes、Antigravity、
   Pi 五家本地 Agent 的会话/状态文件，无需安装任何 hook；任务状态归一为思考、执行、
@@ -57,7 +57,6 @@ Agent 的任务状态、桌面宠物和本地 LLM 网关放在随时看得见的
 2. 进入“设置 → 账户池”，按供应商添加账号：
    - **Codex (OpenAI)**：点击登录，在 `auth.openai.com` 完成 OAuth PKCE 授权，浏览器
      会回调本机 `http://localhost:1455/auth/callback` 后自动同步额度。
-   - **Google Gemini**：完成 Google OAuth 授权。
    - **DeepSeek / OpenCode**：直接填入 API Key。
 3. 打开任意一家 Agent 开始任务；Tomo 会从本机会话数据中只读归并任务状态，
    菜单栏圆灯与主窗口任务卡随之变化。
@@ -125,7 +124,6 @@ Codex 授权页最多等待 90 秒；如果回调超时或本机 1455 端口被�
 | 供应商 | 认证模式 | 可读指标 |
 |---|---|---|
 | Codex (OpenAI) | OAuth 2.0 PKCE | 5h/周限流窗口、重置券、订阅到期、可用模型目录 |
-| Google Gemini | Google OAuth 2.0 PKCE | 周度/5h 额度快照（Antigravity 与第三方池） |
 | DeepSeek | API Key | 账户余额（总额/赠送/充值）与币种 |
 | OpenCode (Go / Zen) | API Key + 计划类型 | 模型目录校验 |
 
@@ -139,7 +137,7 @@ Codex 授权页最多等待 90 秒；如果回调超时或本机 1455 端口被�
 | Codex | `~/.codex` thread 索引 (SQLite) + rollout JSONL 尾部 |
 | DeepSeek Harness (DSH) | `~/.dsh/sessions` zstd 压缩会话（解压读首尾） |
 | Hermes | `~/.hermes/state.db` SQLite |
-| Antigravity | `~/.gemini/antigravity/` 会话 transcript |
+| Antigravity | 只读监听 `~/.gemini/antigravity/` 的本地会话 transcript |
 | Pi | `~/.pi/agent/sessions/*.jsonl` 首尾解析 |
 
 五家 Agent 全部通过读取其本地会话/状态文件被动感知，Tomo 不安装 hook、不注入
@@ -152,7 +150,7 @@ Codex 授权页最多等待 90 秒；如果回调超时或本机 1455 端口被�
 - **监听与鉴权**：默认 `http://127.0.0.1:58349` + 本地 Bearer token；开启局域网访问后
   绑定 `0.0.0.0`，且非回环来源访问对话与模型端点一律强制鉴权。
 - **三协议代理**：`/v1/chat/completions`、`/v1/responses`、`/v1/messages`
-  （Anthropic Messages），把 Codex、Gemini、DeepSeek、OpenCode 等账号统一暴露为模型端点。
+  （Anthropic Messages），把 Codex、DeepSeek、OpenCode 等账号统一暴露为模型端点。
 - **模型健康巡检**：定时 + 手动探测各账号模型可用性与时延；`/v1/models` 仅导出验证
   可用（或瞬时异常）的模型，`/v1/models/all` 提供全量诊断（状态、失败原因、耗时）。
 - **路由策略**：每供应商可选“平滑轮询”（多账号均衡）或“固定特定账号”（遇 429/额度
@@ -240,7 +238,6 @@ Tomo 不会在启动时自动检查版本，需要你在设置中手动触发。
 |---|---|
 | 连接注册中心 | `~/Library/Application Support/Tomo/connections-v1.json` |
 | Codex OAuth token | `~/Library/Application Support/Tomo/Runtimes/Codex/<UUID>/oauth_token.json` |
-| Gemini OAuth token | `~/Library/Application Support/Tomo/gemini_oauth/<handle>.json` |
 | DeepSeek / OpenCode Key | `~/Library/Application Support/Tomo/{deepseek,opencode}_credentials/<handle>.json` |
 | 网关设置 | `~/Library/Application Support/Tomo/gateway-settings.json` |
 | 最近额度快照 | `~/Library/Application Support/Tomo/latest_snapshot.json` |

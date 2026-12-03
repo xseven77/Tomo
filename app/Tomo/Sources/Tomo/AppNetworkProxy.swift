@@ -9,8 +9,6 @@ enum ProviderProxyPolicy {
         case ("chatgpt.com", "GET", "/backend-api/wham/usage"),
              ("chatgpt.com", "GET", "/backend-api/subscriptions"),
              ("chatgpt.com", "GET", "/backend-api/wham/rate-limit-reset-credits"),
-             ("daily-cloudcode-pa.googleapis.com", "POST", "/v1internal:loadCodeAssist"),
-             ("daily-cloudcode-pa.googleapis.com", "POST", "/v1internal:retrieveUserQuotaSummary"),
              ("api.deepseek.com", "GET", "/user/balance"):
             return true
         default: return false
@@ -124,7 +122,7 @@ struct AppNetworkProxyConfiguration: Equatable {
         guard let proxyURL else { return environment }
         let proxyKeys = [
             "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
-            "http_proxy", "https_proxy", "all_proxy", "TOMO_GEMINI_PROXY"
+            "http_proxy", "https_proxy", "all_proxy"
         ]
         for key in proxyKeys { environment[key] = proxyURL }
         let noProxy = Self.bypassHosts.joined(separator: ",")

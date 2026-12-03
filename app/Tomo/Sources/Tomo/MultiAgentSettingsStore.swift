@@ -39,31 +39,25 @@ final class MultiAgentSettingsStore {
     private let deepSeekModelsService: any DeepSeekModelsFetching
     private let openCodeCredentialStore: any OpenCodeCredentialStoring
     private let openCodeModelsService: any OpenCodeModelsFetching
-    private let geminiOAuthTokenStore: any GeminiOAuthTokenStoring
-    private let geminiOAuthService: any GeminiOAuthServicing
 
     private(set) var integrations: [AgentIntegrationStatus] = []
     private(set) var codexAccounts: [CodexAccountConnection] = []
     private(set) var deepSeekConnections: [DeepSeekAPIConnection] = []
     private(set) var openCodeConnections: [OpenCodeAPIConnection] = []
-    private(set) var geminiConnections: [GeminiAccountConnection] = []
     private(set) var connectionOrder: [String] = []
     private(set) var isMutatingConnections = false
     private(set) var isRefreshingConnections = false
     /// 正在单独请求中的连接 id（按账号分开加载：完成一个移除一个）。
     private(set) var refreshingConnectionIDs: Set<ConnectionID> = []
     private(set) var isCodexOAuthInProgress = false
-    private(set) var isGeminiOAuthInProgress = false
     /// Existing-account OAuth is single-flight; this identifies the row that
     /// owns the active browser authorization.
-    private(set) var activeGeminiOAuthConnectionID: ConnectionID?
     private(set) var lastMessage: String?
     private(set) var isAccountCarouselPaused = false
     private var accountCarouselPauseSources: Set<AccountCarouselPauseSource> = []
     var onSelectedConnectionChanged: (() -> Void)?
     var onAccountCarouselPauseChanged: ((Bool) -> Void)?
     private var activeCodexOAuthService: CodexUsageService?
-    private var activeGeminiOAuthService: (any GeminiOAuthServicing)?
     @ObservationIgnored nonisolated(unsafe) private var agentStatusObserver: (any NSObjectProtocol)?
     var selectedConnectionKey: String {
         didSet {
@@ -89,8 +83,6 @@ final class MultiAgentSettingsStore {
         deepSeekModelsService: any DeepSeekModelsFetching = DeepSeekModelsService(),
         openCodeCredentialStore: any OpenCodeCredentialStoring = OpenCodeCredentialStore(),
         openCodeModelsService: any OpenCodeModelsFetching = OpenCodeModelsService(),
-        geminiOAuthTokenStore: any GeminiOAuthTokenStoring = GeminiOAuthTokenStore(),
-        geminiOAuthService: any GeminiOAuthServicing = GeminiOAuthService(),
         startsAutomaticRefresh: Bool = true,
         migratesLegacyAccount: Bool = true
     ) {
@@ -103,20 +95,16 @@ final class MultiAgentSettingsStore {
         self.deepSeekModelsService = deepSeekModelsService
         self.openCodeCredentialStore = openCodeCredentialStore
         self.openCodeModelsService = openCodeModelsService
-        self.geminiOAuthTokenStore = geminiOAuthTokenStore
-        self.geminiOAuthService = geminiOAuthService
         selectedConnectionKey = UserDefaults.standard.string(forKey: Self.selectedConnectionDefaultsKey)
             ?? ""
         let registry = registryStorage.load()
         codexAccounts = registry.codexAccounts
         deepSeekConnections = registry.deepSeekConnections
         openCodeConnections = registry.openCodeConnections
-        geminiConnections = registry.geminiConnections
         if migratesLegacyAccount {
             migrateLegacyCodexAccountIfNeeded()
         }
         connectionOrder = registry.connectionOrder
-        purgeLegacyGeminiCredentials()
         refresh()
         validateSelectedConnection()
         agentStatusObserver = NotificationCenter.default.addObserver(
@@ -145,7 +133,6 @@ final class MultiAgentSettingsStore {
         codexAccounts = registry.codexAccounts
         deepSeekConnections = registry.deepSeekConnections
         openCodeConnections = registry.openCodeConnections
-        geminiConnections = registry.geminiConnections
         connectionOrder = registry.connectionOrder
         selectedConnectionKey = UserDefaults.standard.string(forKey: Self.selectedConnectionDefaultsKey) ?? ""
         refresh()
@@ -199,8 +186,6 @@ final class MultiAgentSettingsStore {
             selectDeepSeekConnection(connection)
         } else if let connection = openCodeConnections.first(where: { connectionKey(for: $0) == nextKey }) {
             selectOpenCodeConnection(connection)
-        } else if let connection = geminiConnections.first(where: { connectionKey(for: $0) == nextKey }) {
-            selectGeminiConnection(connection)
         }
     }
 
@@ -216,10 +201,6 @@ final class MultiAgentSettingsStore {
         selectedConnectionKey == connectionKey(for: connection)
     }
 
-    func isSelected(_ connection: GeminiAPIConnection) -> Bool {
-        selectedConnectionKey == connectionKey(for: connection)
-    }
-
     var selectedCodexAccount: CodexAccountConnection? {
         codexAccounts.first(where: isSelected)
     }
@@ -230,14 +211,6 @@ final class MultiAgentSettingsStore {
 
     var selectedOpenCodeConnection: OpenCodeAPIConnection? {
         openCodeConnections.first(where: isSelected)
-    }
-
-    var selectedGeminiConnection: GeminiAPIConnection? {
-        geminiConnections.first(where: isSelected)
-    }
-
-    func selectGeminiConnection(_ connection: GeminiAPIConnection) {
-        selectedConnectionKey = connectionKey(for: connection)
     }
 
     @discardableResult
@@ -273,13 +246,11 @@ final class MultiAgentSettingsStore {
         let codexAccounts = self.codexAccounts
         let deepSeekConnections = self.deepSeekConnections
         let openCodeConnections = self.openCodeConnections
-        let geminiConnections = self.geminiConnections
         // 先登记全部账号为「加载中」，各自完成后逐个移除，
         // 让界面可以按账号单独展示加载 / 完成状态。
         refreshingConnectionIDs.formUnion(codexAccounts.map(\.id))
         refreshingConnectionIDs.formUnion(deepSeekConnections.map(\.id))
         refreshingConnectionIDs.formUnion(openCodeConnections.map(\.id))
-        refreshingConnectionIDs.formUnion(geminiConnections.map(\.id))
 
         var tasks: [Task<RefreshOutcome, Never>] = []
         for connection in codexAccounts {
@@ -300,14 +271,6 @@ final class MultiAgentSettingsStore {
         for connection in openCodeConnections {
             tasks.append(Task { @MainActor [weak self] in
                 let outcome = await self?.refreshOpenCodeConnectionWithoutLock(connection, publishesMessage: false)
-                    ?? RefreshOutcome()
-                self?.refreshingConnectionIDs.remove(connection.id)
-                return outcome
-            })
-        }
-        for connection in geminiConnections {
-            tasks.append(Task { @MainActor [weak self] in
-                let outcome = await self?.refreshGeminiConnectionWithoutLock(connection, publishesMessage: false)
                     ?? RefreshOutcome()
                 self?.refreshingConnectionIDs.remove(connection.id)
                 return outcome
@@ -336,19 +299,6 @@ final class MultiAgentSettingsStore {
                 results.append(.init(provider: "ChatGPT", accountLabel: connection.label, isAvailable: true, detail: "OAuth 与模型目录可达（\(models.count) 个模型）"))
             } catch {
                 results.append(.init(provider: "ChatGPT", accountLabel: connection.label, isAvailable: false, detail: error.localizedDescription))
-            }
-        }
-
-        if let connection = geminiConnections.first(where: \.isEnabled) {
-            if let token = geminiOAuthTokenStore.load(handle: connection.credentialHandle) {
-                do {
-                    let models = try await geminiOAuthService.validateModels(accessToken: token.accessToken)
-                    results.append(.init(provider: "Gemini", accountLabel: connection.label, isAvailable: true, detail: "OAuth 与 Cloud Code 模型目录可达（\(models.count) 个模型）"))
-                } catch {
-                    results.append(.init(provider: "Gemini", accountLabel: connection.label, isAvailable: false, detail: error.localizedDescription))
-                }
-            } else {
-                results.append(.init(provider: "Gemini", accountLabel: connection.label, isAvailable: false, detail: "本地 OAuth Token 缺失，请重新登录"))
             }
         }
 
@@ -655,11 +605,6 @@ final class MultiAgentSettingsStore {
             try? saveRegistry()
             return
         }
-        if let idx = geminiConnections.firstIndex(where: { $0.id == id }) {
-            geminiConnections[idx].isEnabled.toggle()
-            try? saveRegistry()
-            return
-        }
         if let idx = deepSeekConnections.firstIndex(where: { $0.id == id }) {
             deepSeekConnections[idx].isEnabled.toggle()
             try? saveRegistry()
@@ -673,11 +618,6 @@ final class MultiAgentSettingsStore {
     }
 
     func setConnectionProxyEnabled(id: ConnectionID, enabled: Bool) {
-        if let idx = geminiConnections.firstIndex(where: { $0.id == id }) {
-            geminiConnections[idx].isEnabled = enabled
-            try? saveRegistry()
-            return
-        }
         if let idx = codexAccounts.firstIndex(where: { $0.id == id }) {
             codexAccounts[idx].isEnabled = enabled
             try? saveRegistry()
@@ -704,22 +644,6 @@ final class MultiAgentSettingsStore {
     /// Validates authorization and refreshes models/quota for an account.
     /// Used when enabling proxy in Gateway to guarantee fresh routing catalog.
     func syncConnectionModels(id: ConnectionID) async -> ConnectionSyncResult {
-        if let conn = geminiConnections.first(where: { $0.id == id }) {
-            let outcome = await refreshGeminiConnectionWithoutLock(conn, publishesMessage: false)
-            if let updated = geminiConnections.first(where: { $0.id == id }) {
-                if updated.authenticationState != .connected {
-                    let errMsg = outcome.failures.first ?? "Google OAuth 凭证已失效，请重新登录"
-                    return .failure(message: errMsg)
-                }
-                let count = updated.availableModelIDs.count
-                if count > 0 {
-                    return .success(modelCount: count, message: "已同步到 \(count) 款可用模型")
-                } else {
-                    return .warning(message: "OAuth 授权有效，但该 Google 账号未返回可用模型配额")
-                }
-            }
-            return .failure(message: "未找到对应 Google 账号")
-        }
         if let conn = deepSeekConnections.first(where: { $0.id == id }) {
             let outcome = await refreshDeepSeekConnectionWithoutLock(conn, publishesMessage: false)
             if let updated = deepSeekConnections.first(where: { $0.id == id }) {
@@ -1112,297 +1036,6 @@ final class MultiAgentSettingsStore {
         }
     }
 
-    // MARK: - Google Gemini
-
-    func cancelCurrentGeminiOAuth() {
-        guard isGeminiOAuthInProgress, let service = activeGeminiOAuthService else { return }
-        lastMessage = "正在取消 Google 账号登录…"
-        service.cancelOAuthAuthorization()
-    }
-
-    func addGeminiAccount() async -> Bool {
-        guard !isMutatingConnections else { return false }
-        isMutatingConnections = true
-        defer { isMutatingConnections = false }
-        let id = ConnectionID(rawValue: UUID())
-        let handle = id.rawValue.uuidString.lowercased()
-        do {
-            activeGeminiOAuthService = geminiOAuthService
-            isGeminiOAuthInProgress = true
-            defer {
-                activeGeminiOAuthService = nil
-                isGeminiOAuthInProgress = false
-            }
-            let token = try await geminiOAuthService.startOAuth(forceLogin: true)
-            try geminiOAuthTokenStore.save(token, handle: handle)
-            let snapshot = await geminiOAuthService.fetchQuotaSnapshot(accessToken: token.accessToken)
-            let label = token.email ?? token.displayName ?? "Google 账号 \(geminiConnections.count + 1)"
-            let connection = GeminiAccountConnection(
-                id: id,
-                label: label,
-                email: token.email,
-                displayName: token.displayName,
-                avatarURL: token.avatarURL,
-                credentialHandle: handle,
-                authenticationState: .connected,
-                availableModelCount: snapshot.availableModelCount,
-                availableModelIDs: snapshot.availableModels,
-                projectId: snapshot.projectId,
-                projectName: snapshot.projectName,
-                tier: snapshot.tier,
-                isBillingEnabled: snapshot.isBillingEnabled,
-                dailyRequestsLimit: snapshot.dailyRequestsLimit,
-                minuteRequestsLimit: snapshot.minuteRequestsLimit,
-                minuteTokensLimit: snapshot.minuteTokensLimit,
-                planName: snapshot.planName,
-                geminiWeeklyRemaining: snapshot.geminiWeeklyRemaining,
-                geminiWeeklyResetDesc: snapshot.geminiWeeklyResetDesc,
-                geminiFiveHourRemaining: snapshot.geminiFiveHourRemaining,
-                geminiFiveHourResetDesc: snapshot.geminiFiveHourResetDesc,
-                claudeGptWeeklyRemaining: snapshot.claudeGptWeeklyRemaining,
-                claudeGptFiveHourRemaining: snapshot.claudeGptFiveHourRemaining,
-                accountEligibilityMessage: snapshot.accountEligibilityMessage,
-                accountValidationURL: snapshot.accountValidationURL,
-                lastValidatedAt: Date(),
-                rateLimitState: snapshot.quotaFetchState,
-                createdAt: Date()
-            )
-            geminiConnections.append(connection)
-            selectGeminiConnection(connection)
-            try saveRegistry()
-            lastMessage = snapshot.quotaFetchState == "account_validation_required"
-                ? "已连接 \(label)，请完成 Google 账号验证"
-                : "已通过 Google 账号登录 \(label)"
-            return true
-        } catch {
-            try? geminiOAuthTokenStore.delete(handle: handle)
-            if case GeminiOAuthError.oauthCancelled = error {
-                lastMessage = "已取消 Google 账号登录"
-            } else {
-                lastMessage = "Google 账号登录失败：\(error.localizedDescription)"
-            }
-            return false
-        }
-    }
-
-    func authenticateGeminiAccount(_ connection: GeminiAccountConnection) async -> Bool {
-        guard !isMutatingConnections else { return false }
-        isMutatingConnections = true
-        activeGeminiOAuthConnectionID = connection.id
-        defer { isMutatingConnections = false }
-        do {
-            lastMessage = "正在打开 Google 重新授权页面…"
-            activeGeminiOAuthService = geminiOAuthService
-            isGeminiOAuthInProgress = true
-            defer {
-                activeGeminiOAuthService = nil
-                isGeminiOAuthInProgress = false
-                activeGeminiOAuthConnectionID = nil
-            }
-            let token = try await geminiOAuthService.startOAuth(forceLogin: true)
-            try geminiOAuthTokenStore.save(token, handle: connection.credentialHandle)
-            let snapshot = await geminiOAuthService.fetchQuotaSnapshot(accessToken: token.accessToken)
-            guard let index = geminiConnections.firstIndex(where: { $0.id == connection.id }) else {
-                return false
-            }
-            let label = token.email ?? token.displayName ?? connection.label
-            geminiConnections[index].label = label
-            geminiConnections[index].email = token.email
-            geminiConnections[index].displayName = token.displayName
-            geminiConnections[index].avatarURL = token.avatarURL
-            geminiConnections[index].authenticationState = .connected
-            geminiConnections[index].availableModelCount = snapshot.availableModelCount
-            geminiConnections[index].availableModelIDs = snapshot.availableModels
-            geminiConnections[index].projectId = snapshot.projectId
-            geminiConnections[index].projectName = snapshot.projectName
-            geminiConnections[index].tier = snapshot.tier
-            geminiConnections[index].isBillingEnabled = snapshot.isBillingEnabled
-            geminiConnections[index].planName = snapshot.planName
-            geminiConnections[index].geminiWeeklyRemaining = snapshot.geminiWeeklyRemaining
-            geminiConnections[index].geminiWeeklyResetDesc = snapshot.geminiWeeklyResetDesc
-            geminiConnections[index].geminiFiveHourRemaining = snapshot.geminiFiveHourRemaining
-            geminiConnections[index].geminiFiveHourResetDesc = snapshot.geminiFiveHourResetDesc
-            geminiConnections[index].claudeGptWeeklyRemaining = snapshot.claudeGptWeeklyRemaining
-            geminiConnections[index].claudeGptFiveHourRemaining = snapshot.claudeGptFiveHourRemaining
-            geminiConnections[index].accountEligibilityMessage = snapshot.accountEligibilityMessage
-            geminiConnections[index].accountValidationURL = snapshot.accountValidationURL
-            geminiConnections[index].lastValidatedAt = Date()
-            geminiConnections[index].rateLimitState = snapshot.quotaFetchState
-            try saveRegistry()
-            lastMessage = snapshot.quotaFetchState == "account_validation_required"
-                ? "已重新连接 \(label)，请完成 Google 账号验证"
-                : "已重新连接 Google 账号 \(label)"
-            return true
-        } catch {
-            if case GeminiOAuthError.oauthCancelled = error {
-                lastMessage = "已取消 Google 账号重新登录"
-            } else {
-                lastMessage = "Google 账号重新连接失败：\(error.localizedDescription)"
-            }
-            return false
-        }
-    }
-
-    func refreshGeminiConnection(_ connection: GeminiAccountConnection) async {
-        guard !isRefreshingConnections, !isMutatingConnections else { return }
-        isRefreshingConnections = true
-        defer { isRefreshingConnections = false }
-        refreshingConnectionIDs.insert(connection.id)
-        _ = await refreshGeminiConnectionWithoutLock(connection, publishesMessage: true)
-        refreshingConnectionIDs.remove(connection.id)
-    }
-
-    private func refreshGeminiConnectionWithoutLock(
-        _ connection: GeminiAccountConnection,
-        publishesMessage: Bool
-    ) async -> RefreshOutcome {
-        guard var token = geminiOAuthTokenStore.load(handle: connection.credentialHandle) else {
-            if let index = geminiConnections.firstIndex(where: { $0.id == connection.id }) {
-                geminiConnections[index].authenticationState = .invalid
-                try? saveRegistry()
-            }
-            let message = "\(connection.label)：本地 Google OAuth Token 缺失，请重新登录"
-            if publishesMessage { lastMessage = message }
-            return RefreshOutcome(failures: [message])
-        }
-
-        guard token.usesCurrentAuthorization else {
-            if let index = geminiConnections.firstIndex(where: { $0.id == connection.id }) {
-                geminiConnections[index].authenticationState = .needsLogin
-                geminiConnections[index].rateLimitState = "unauthorized"
-                geminiConnections[index].geminiWeeklyRemaining = nil
-                geminiConnections[index].geminiFiveHourRemaining = nil
-                geminiConnections[index].claudeGptWeeklyRemaining = nil
-                geminiConnections[index].claudeGptFiveHourRemaining = nil
-                try? saveRegistry()
-            }
-            let message = "\(connection.label)：OAuth 客户端已升级，请重新登录 Google 账号"
-            if publishesMessage { lastMessage = message }
-            return RefreshOutcome(failures: [message])
-        }
-
-        if token.isExpired, let _ = token.refreshToken {
-            do {
-                token = try await geminiOAuthService.refreshToken(token)
-                try geminiOAuthTokenStore.save(token, handle: connection.credentialHandle)
-            } catch {
-                // An expired access token is expected: Google normally issues
-                // one-hour access tokens and Tomo owns a refresh token
-                // for the long-lived session.  Do not persist a transient
-                // network/proxy/configuration error as "unauthorized" — that
-                // made every account look logged out after a short outage and
-                // hid otherwise usable Gateway routes.  Only an explicit
-                // OAuth credential rejection requires user interaction.
-                let requiresReauthentication = Self.geminiRefreshRequiresReauthentication(error)
-                if let index = geminiConnections.firstIndex(where: { $0.id == connection.id }) {
-                    geminiConnections[index].authenticationState = requiresReauthentication ? .invalid : .connected
-                    geminiConnections[index].rateLimitState = requiresReauthentication
-                        ? "unauthorized"
-                        : "refresh_pending"
-                    try? saveRegistry()
-                }
-                let message: String
-                if requiresReauthentication {
-                    message = "\(connection.label)：Google 已拒绝该 OAuth 凭证，请重新登录"
-                } else {
-                    message = "\(connection.label)：OAuth 自动续期暂时不可达，已保留连接；Gateway 会在下次请求时继续自动续期"
-                }
-                if publishesMessage { lastMessage = message }
-                return RefreshOutcome(failures: [message])
-            }
-        }
-
-        let snapshot = await geminiOAuthService.fetchQuotaSnapshot(accessToken: token.accessToken)
-        guard let index = geminiConnections.firstIndex(where: { $0.id == connection.id }) else {
-            return RefreshOutcome(failures: ["\(connection.label)：连接已不存在"])
-        }
-        if let name = snapshot.userName, !name.isEmpty {
-            geminiConnections[index].displayName = name
-        }
-        if let email = snapshot.userEmail, !email.isEmpty {
-            geminiConnections[index].email = email
-        }
-        // This snapshot is a successful official Cloud Code response.  Its
-        // catalog (including an explicitly empty one) is authoritative; do
-        // not keep stale models after upstream has removed access.
-        geminiConnections[index].availableModelCount = snapshot.availableModelCount
-        geminiConnections[index].availableModelIDs = snapshot.availableModels
-        if let projectID = snapshot.projectId, !projectID.isEmpty {
-            geminiConnections[index].projectId = projectID
-        }
-        if let projectName = snapshot.projectName, !projectName.isEmpty {
-            geminiConnections[index].projectName = projectName
-        }
-        geminiConnections[index].tier = snapshot.tier
-        geminiConnections[index].isBillingEnabled = snapshot.isBillingEnabled
-        geminiConnections[index].dailyRequestsLimit = snapshot.dailyRequestsLimit
-        geminiConnections[index].minuteRequestsLimit = snapshot.minuteRequestsLimit
-        geminiConnections[index].minuteTokensLimit = snapshot.minuteTokensLimit
-        geminiConnections[index].planName = snapshot.planName
-        geminiConnections[index].geminiWeeklyRemaining = snapshot.geminiWeeklyRemaining
-        geminiConnections[index].geminiWeeklyResetDesc = snapshot.geminiWeeklyResetDesc
-        geminiConnections[index].geminiFiveHourRemaining = snapshot.geminiFiveHourRemaining
-        geminiConnections[index].geminiFiveHourResetDesc = snapshot.geminiFiveHourResetDesc
-        geminiConnections[index].claudeGptWeeklyRemaining = snapshot.claudeGptWeeklyRemaining
-        geminiConnections[index].claudeGptFiveHourRemaining = snapshot.claudeGptFiveHourRemaining
-        geminiConnections[index].accountEligibilityMessage = snapshot.accountEligibilityMessage
-        geminiConnections[index].accountValidationURL = snapshot.accountValidationURL
-        geminiConnections[index].lastValidatedAt = Date()
-        geminiConnections[index].authenticationState = snapshot.quotaFetchState == "unauthorized" ? .needsLogin : .connected
-        geminiConnections[index].rateLimitState = snapshot.quotaFetchState
-        try? saveRegistry()
-        if snapshot.quotaFetchState == "unauthorized" {
-            let message = "\(connection.label)：需要重新登录以启用 Antigravity 直连额度"
-            if publishesMessage { lastMessage = message }
-            return RefreshOutcome(failures: [message])
-        }
-        if publishesMessage {
-            if snapshot.quotaFetchState == "normal" {
-                lastMessage = "\(connection.label) 额度与模型信息已更新"
-            } else if snapshot.quotaFetchState == "account_validation_required" {
-                lastMessage = "\(connection.label) 需要先完成 Google 账号验证"
-            } else {
-                lastMessage = "\(connection.label) 已连接，但远端暂未返回额度"
-            }
-        }
-        return RefreshOutcome(successCount: 1)
-    }
-
-    /// Google only requires a fresh browser login when it explicitly rejects
-    /// the refresh grant.  Transport errors (including a temporarily stale
-    /// system proxy) must stay recoverable and never change the saved account
-    /// into the visually equivalent "未授权" state.
-    private static func geminiRefreshRequiresReauthentication(_ error: Error) -> Bool {
-        guard let oauthError = error as? GeminiOAuthError else { return false }
-        switch oauthError {
-        case .unauthorized:
-            return true
-        case .tokenRefreshFailed(let response):
-            let normalized = response.lowercased()
-            return normalized.contains("invalid_grant")
-                || normalized.contains("token has been expired or revoked")
-                || normalized.contains("token has been revoked")
-        default:
-            return false
-        }
-    }
-
-    func removeGeminiConnection(_ connection: GeminiAccountConnection) {
-        guard !isMutatingConnections else { return }
-        isMutatingConnections = true
-        defer { isMutatingConnections = false }
-        do {
-            try geminiOAuthTokenStore.delete(handle: connection.credentialHandle)
-            geminiConnections.removeAll { $0.id == connection.id }
-            connectionOrder.removeAll { $0 == connectionKey(for: connection) }
-            validateSelectedConnection()
-            try saveRegistry()
-            lastMessage = "已从本机移除 \(connection.label) 的 Google 账号连接"
-        } catch {
-            lastMessage = "移除失败：\(error.localizedDescription)"
-        }
-    }
-
     // MARK: - API Key Reveal
 
     /// 读取某个连接保存的 API Key 明文。调用方必须在调用前完成系统认证；
@@ -1432,10 +1065,6 @@ final class MultiAgentSettingsStore {
         return "\(prefix).\(connection.id.rawValue.uuidString.lowercased())"
     }
 
-    func connectionKey(for connection: GeminiAPIConnection) -> String {
-        "gemini.\(connection.id.rawValue.uuidString.lowercased())"
-    }
-
     /// 已保存的顺序优先；新连接追加到末尾，已删除或重复的 key 会被忽略。
     var orderedConnectionKeys: [String] {
         var seen: Set<String> = []
@@ -1451,7 +1080,6 @@ final class MultiAgentSettingsStore {
         codexAccounts.forEach { appendIfNeeded(connectionKey(for: $0)) }
         deepSeekConnections.forEach { appendIfNeeded(connectionKey(for: $0)) }
         openCodeConnections.forEach { appendIfNeeded(connectionKey(for: $0)) }
-        geminiConnections.forEach { appendIfNeeded(connectionKey(for: $0)) }
         return result
     }
 
@@ -1507,10 +1135,6 @@ final class MultiAgentSettingsStore {
         refreshingConnectionIDs.contains(connection.id)
     }
 
-    func isRefreshingConnection(_ connection: GeminiAPIConnection) -> Bool {
-        refreshingConnectionIDs.contains(connection.id)
-    }
-
     private func connectionExists(_ key: String) -> Bool {
         if key.hasPrefix("codex."),
            let uuid = UUID(uuidString: String(key.dropFirst("codex.".count))) {
@@ -1519,10 +1143,6 @@ final class MultiAgentSettingsStore {
         if key.hasPrefix("deepseek."),
            let uuid = UUID(uuidString: String(key.dropFirst("deepseek.".count))) {
             return deepSeekConnections.contains { $0.id.rawValue == uuid }
-        }
-        if key.hasPrefix("gemini."),
-           let uuid = UUID(uuidString: String(key.dropFirst("gemini.".count))) {
-            return geminiConnections.contains { $0.id.rawValue == uuid }
         }
         for prefix in ["opencode-go.", "opencode-zen."] {
             if key.hasPrefix(prefix),
@@ -1544,24 +1164,10 @@ final class MultiAgentSettingsStore {
             codexAccounts: codexAccounts,
             deepSeekConnections: deepSeekConnections,
             openCodeConnections: openCodeConnections,
-            geminiConnections: geminiConnections,
             connectionOrder: orderedConnectionKeys
         ))
     }
 
-    /// Gemini proxy traffic is OAuth-only. Remove pre-OAuth credential files
-    /// and rewrite the registry so obsolete fields disappear.
-    private func purgeLegacyGeminiCredentials() {
-        let root = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Tomo/gemini_credentials", isDirectory: true)
-        for connection in geminiConnections {
-            for extensionName in ["key", "json"] {
-                let legacyCredential = root.appendingPathComponent("\(connection.credentialHandle).\(extensionName)")
-                try? FileManager.default.removeItem(at: legacyCredential)
-            }
-        }
-        try? saveRegistry()
-    }
 
     private func normalizedLabel(_ value: String, fallback: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1609,7 +1215,6 @@ final class MultiAgentSettingsStore {
         let valid = codexAccounts.contains(where: isSelected)
             || deepSeekConnections.contains(where: isSelected)
             || openCodeConnections.contains(where: isSelected)
-            || geminiConnections.contains(where: isSelected)
         if !valid { selectedConnectionKey = orderedConnectionKeys.first ?? "" }
     }
 

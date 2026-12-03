@@ -27,6 +27,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var codexPetPull: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        do {
+            try ConnectionRegistryStorage().removeRetiredProviderData()
+        } catch {
+            NSLog("Tomo: could not clean up retired provider data (%@)", error.localizedDescription)
+        }
         NSApp.setActivationPolicy(.accessory)
         // The Gateway is a background service for Pi/Hermes as well as the
         // Gateway window.  Start its supervisor at app launch rather than

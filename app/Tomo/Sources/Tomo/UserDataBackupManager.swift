@@ -51,10 +51,7 @@ public struct TomoBackupPackage: Codable, Sendable {
     public let deepSeekCredentials: [String: String]?
     public let openCodeCredentials: [String: String]?
 
-    /// 5. Gemini OAuth tokens: [filename: contentString]
-    public let geminiOAuthTokens: [String: String]?
-
-    /// 6. Codex Runtimes: [relativeDirName: [filename: base64Content]]
+    /// Codex Runtimes: [relativeDirName: [filename: base64Content]]
     public let codexRuntimes: [String: [String: String]]?
 
     /// 7. Custom Pets: [petId: [filename: base64Content]]
@@ -73,7 +70,6 @@ public struct TomoBackupPackage: Codable, Sendable {
         gatewaySettingsJson: String?,
         deepSeekCredentials: [String: String]?,
         openCodeCredentials: [String: String]?,
-        geminiOAuthTokens: [String: String]?,
         codexRuntimes: [String: [String: String]]?,
         customPets: [String: [String: String]]?,
         gatewaySecrets: [String: String]?,
@@ -85,7 +81,6 @@ public struct TomoBackupPackage: Codable, Sendable {
         self.gatewaySettingsJson = gatewaySettingsJson
         self.deepSeekCredentials = deepSeekCredentials
         self.openCodeCredentials = openCodeCredentials
-        self.geminiOAuthTokens = geminiOAuthTokens
         self.codexRuntimes = codexRuntimes
         self.customPets = customPets
         self.gatewaySecrets = gatewaySecrets
@@ -99,7 +94,6 @@ public struct BackupSummaryInfo: Identifiable, Sendable {
     public var id: String { metadata.createdAt.description }
     public let metadata: TomoBackupPackage.Metadata
     public let codexAccountsCount: Int
-    public let geminiAccountsCount: Int
     public let deepSeekAccountsCount: Int
     public let openCodeAccountsCount: Int
     public let customPetsCount: Int
@@ -148,7 +142,10 @@ public final class UserDataBackupManager: @unchecked Sendable {
 
         // 2. connections-v1.json
         let connectionsURL = appSupportURL.appendingPathComponent("connections-v1.json")
-        let connectionsJson = try? String(contentsOf: connectionsURL, encoding: .utf8)
+        let connectionsJson = try? String(
+            decoding: ConnectionRegistryStorage.removingRetiredConnectionData(from: Data(contentsOf: connectionsURL)),
+            as: UTF8.self
+        )
 
         // 3. gateway-settings.json
         let gatewayURL = appSupportURL.appendingPathComponent("gateway-settings.json")
@@ -161,10 +158,6 @@ public final class UserDataBackupManager: @unchecked Sendable {
         // 5. opencode_credentials
         let openCodeDir = appSupportURL.appendingPathComponent("opencode_credentials", isDirectory: true)
         let openCodeCredentials = readStringDictionary(from: openCodeDir)
-
-        // 6. gemini_oauth
-        let geminiOAuthDir = appSupportURL.appendingPathComponent("gemini_oauth", isDirectory: true)
-        let geminiOAuthTokens = readStringDictionary(from: geminiOAuthDir)
 
         // 7. Codex runtimes
         let runtimesDir = appSupportURL.appendingPathComponent("Runtimes/Codex", isDirectory: true)
@@ -209,7 +202,6 @@ public final class UserDataBackupManager: @unchecked Sendable {
             gatewaySettingsJson: gatewaySettingsJson,
             deepSeekCredentials: deepSeekCredentials.isEmpty ? nil : deepSeekCredentials,
             openCodeCredentials: openCodeCredentials.isEmpty ? nil : openCodeCredentials,
-            geminiOAuthTokens: geminiOAuthTokens.isEmpty ? nil : geminiOAuthTokens,
             codexRuntimes: codexRuntimes.isEmpty ? nil : codexRuntimes,
             customPets: customPets.isEmpty ? nil : customPets,
             gatewaySecrets: gatewaySecrets.isEmpty ? nil : gatewaySecrets,
@@ -236,14 +228,12 @@ public final class UserDataBackupManager: @unchecked Sendable {
 
         // Parse connection counts
         var codexCount = 0
-        var geminiCount = 0
         var deepSeekCount = 0
         var openCodeCount = 0
 
         if let connStr = package.connectionsJson, let connData = connStr.data(using: .utf8) {
             if let dict = try? JSONSerialization.jsonObject(with: connData) as? [String: Any] {
                 codexCount = (dict["codexAccounts"] as? [Any])?.count ?? 0
-                geminiCount = (dict["geminiConnections"] as? [Any])?.count ?? 0
                 deepSeekCount = (dict["deepSeekConnections"] as? [Any])?.count ?? 0
                 openCodeCount = (dict["openCodeConnections"] as? [Any])?.count ?? 0
             }
@@ -267,7 +257,6 @@ public final class UserDataBackupManager: @unchecked Sendable {
         return BackupSummaryInfo(
             metadata: package.metadata,
             codexAccountsCount: codexCount,
-            geminiAccountsCount: geminiCount,
             deepSeekAccountsCount: deepSeekCount,
             openCodeAccountsCount: openCodeCount,
             customPetsCount: package.customPets?.count ?? 0,
@@ -288,7 +277,8 @@ public final class UserDataBackupManager: @unchecked Sendable {
         // 1. Restore connections-v1.json
         if let connectionsJson = package.connectionsJson, let data = connectionsJson.data(using: .utf8) {
             let file = appSupportURL.appendingPathComponent("connections-v1.json")
-            try data.write(to: file, options: .atomic)
+            let cleaned = try ConnectionRegistryStorage.removingRetiredConnectionData(from: data)
+            try cleaned.write(to: file, options: .atomic)
             try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         }
 
@@ -309,12 +299,6 @@ public final class UserDataBackupManager: @unchecked Sendable {
         if let openCode = package.openCodeCredentials {
             let dir = appSupportURL.appendingPathComponent("opencode_credentials", isDirectory: true)
             try restoreStringDictionary(openCode, to: dir)
-        }
-
-        // 5. Restore gemini_oauth
-        if let gemini = package.geminiOAuthTokens {
-            let dir = appSupportURL.appendingPathComponent("gemini_oauth", isDirectory: true)
-            try restoreStringDictionary(gemini, to: dir)
         }
 
         // 6. Restore Codex Runtimes

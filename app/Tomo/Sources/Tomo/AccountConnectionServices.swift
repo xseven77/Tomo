@@ -7,7 +7,6 @@ struct ConnectionRegistrySnapshot: Codable, Sendable {
     var codexAccounts: [CodexAccountConnection] = []
     var deepSeekConnections: [DeepSeekAPIConnection] = []
     var openCodeConnections: [OpenCodeAPIConnection] = []
-    var geminiConnections: [GeminiAPIConnection] = []
     /// 用户拖拽后的连接顺序。旧配置没有此字段时按默认顺序补齐。
     var connectionOrder: [String] = []
 
@@ -16,14 +15,12 @@ struct ConnectionRegistrySnapshot: Codable, Sendable {
         codexAccounts: [CodexAccountConnection] = [],
         deepSeekConnections: [DeepSeekAPIConnection] = [],
         openCodeConnections: [OpenCodeAPIConnection] = [],
-        geminiConnections: [GeminiAPIConnection] = [],
         connectionOrder: [String] = []
     ) {
         self.schemaVersion = schemaVersion
         self.codexAccounts = codexAccounts
         self.deepSeekConnections = deepSeekConnections
         self.openCodeConnections = openCodeConnections
-        self.geminiConnections = geminiConnections
         self.connectionOrder = connectionOrder
     }
 
@@ -33,8 +30,7 @@ struct ConnectionRegistrySnapshot: Codable, Sendable {
         codexAccounts = try container.decodeIfPresent([CodexAccountConnection].self, forKey: .codexAccounts) ?? []
         deepSeekConnections = try container.decodeIfPresent([DeepSeekAPIConnection].self, forKey: .deepSeekConnections) ?? []
         openCodeConnections = try container.decodeIfPresent([OpenCodeAPIConnection].self, forKey: .openCodeConnections) ?? []
-        geminiConnections = try container.decodeIfPresent([GeminiAPIConnection].self, forKey: .geminiConnections) ?? []
-        connectionOrder = try container.decodeIfPresent([String].self, forKey: .connectionOrder) ?? []
+        connectionOrder = (try container.decodeIfPresent([String].self, forKey: .connectionOrder) ?? []).filter { !$0.hasPrefix("gemini.") }
     }
 }
 
@@ -61,6 +57,34 @@ struct ConnectionRegistryStorage {
             return ConnectionRegistrySnapshot()
         }
         return snapshot
+    }
+
+    static func removingRetiredConnectionData(from data: Data) throws -> Data {
+        guard var json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return data }
+        let removedAccounts = json.removeValue(forKey: "geminiConnections") != nil
+        let order = json["connectionOrder"] as? [String] ?? []
+        let remaining = order.filter { !$0.hasPrefix("gemini.") }
+        guard removedAccounts || remaining != order else { return data }
+        if remaining != order { json["connectionOrder"] = remaining }
+        return try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    func removeRetiredProviderData() throws {
+        let directory = fileURL.deletingLastPathComponent()
+        for name in ["gemini_oauth", "gemini_credentials"] {
+            let url = directory.appendingPathComponent(name, isDirectory: true)
+            do {
+                try fileManager.removeItem(at: url)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                continue
+            }
+        }
+        guard let data = try? Data(contentsOf: fileURL) else { return }
+        let cleaned = try Self.removingRetiredConnectionData(from: data)
+        if cleaned != data {
+            try cleaned.write(to: fileURL, options: .atomic)
+            try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        }
     }
 
     func save(_ snapshot: ConnectionRegistrySnapshot) throws {

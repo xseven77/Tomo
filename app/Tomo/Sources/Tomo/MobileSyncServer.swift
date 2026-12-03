@@ -119,8 +119,6 @@ public struct MobileConnectionPayload: Codable, Equatable, Sendable {
     public let shortWindowResetAt: String?
     public let weeklyWindowLabel: String?
     public let weeklyWindowResetAt: String?
-    public let claudeGptFiveHourRemaining: Double?
-    public let claudeGptWeeklyRemaining: Double?
     public let subscriptionActiveUntilISO: String?
     public let subscriptionWillRenew: Bool?
     public let subscriptionDaysRemaining: Int?
@@ -154,8 +152,6 @@ public struct MobileConnectionPayload: Codable, Equatable, Sendable {
         shortWindowResetAt: String? = nil,
         weeklyWindowLabel: String? = nil,
         weeklyWindowResetAt: String? = nil,
-        claudeGptFiveHourRemaining: Double? = nil,
-        claudeGptWeeklyRemaining: Double? = nil,
         subscriptionActiveUntilISO: String? = nil,
         subscriptionWillRenew: Bool? = nil,
         subscriptionDaysRemaining: Int? = nil,
@@ -186,8 +182,6 @@ public struct MobileConnectionPayload: Codable, Equatable, Sendable {
         self.shortWindowResetAt = shortWindowResetAt
         self.weeklyWindowLabel = weeklyWindowLabel
         self.weeklyWindowResetAt = weeklyWindowResetAt
-        self.claudeGptFiveHourRemaining = claudeGptFiveHourRemaining
-        self.claudeGptWeeklyRemaining = claudeGptWeeklyRemaining
         self.subscriptionActiveUntilISO = subscriptionActiveUntilISO
         self.subscriptionWillRenew = subscriptionWillRenew
         self.subscriptionDaysRemaining = subscriptionDaysRemaining
@@ -1207,7 +1201,7 @@ public final class MobileSyncServer: @unchecked Sendable {
                     req.setValue("application/json", forHTTPHeaderField: "Accept")
                     if let appName { req.setValue(appName, forHTTPHeaderField: "X-Tomo-App-Name") }
 
-                    // Domain-specific headers for OpenAI and Google Cloud Code
+                    // Domain-specific headers for OpenAI
                     let host = targetURL.host?.lowercased() ?? ""
                     if host.contains("chatgpt.com") {
                         req.setValue("Tomo/0.1", forHTTPHeaderField: "User-Agent")
@@ -1220,9 +1214,6 @@ public final class MobileSyncServer: @unchecked Sendable {
                         if let accountID = headers["chatgpt-account-id"] ?? queryParams["account_id"] {
                             req.setValue(accountID, forHTTPHeaderField: "ChatGPT-Account-Id")
                         }
-                    } else if host.contains("googleapis.com") {
-                        req.setValue("antigravity", forHTTPHeaderField: "User-Agent")
-                        req.setValue(#"{"ideType":"ANTIGRAVITY"}"#, forHTTPHeaderField: "Client-Metadata")
                     } else {
                         req.setValue("TomoGo/1.0", forHTTPHeaderField: "User-Agent")
                     }

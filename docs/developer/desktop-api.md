@@ -185,14 +185,13 @@ curl -H 'Authorization: Bearer YOUR_DESKTOP_TOKEN' \
 
 ### connections
 
-必填字段：`id: string`、`provider: string`、`label: string`、`isHealthy: boolean`。当前 provider 包括 `codex`、`gemini`、`deepseek`、`opencode`，客户端应容忍未来新增类型。
+必填字段：`id: string`、`provider: string`、`label: string`、`isHealthy: boolean`。当前 provider 包括 `codex`、`deepseek`、`opencode`，客户端应容忍未来新增类型。
 
 以下均为可选字段，按供应商和已获取的数据出现：
 
 | 字段 | 类型 | 含义 |
 | --- | --- | --- |
 | shortWindowRemaining、weeklyRemaining | number | 对应额度窗口剩余百分比，展示尺度 0–100 |
-| claudeGptFiveHourRemaining、claudeGptWeeklyRemaining | number | Gemini 连接中的相关模型额度剩余百分比 |
 | shortWindowLabel、weeklyWindowLabel | string | 额度窗口显示名称 |
 | shortWindowResetAt、weeklyWindowResetAt | string | 重置时间或显示描述；不保证统一 ISO 格式 |
 | accountName、email、planName | string | 账号与套餐显示信息 |
@@ -338,10 +337,10 @@ const upstreamData = await response.json();
 
 - 上游请求超时 30 秒，完整读取响应后返回；不支持把它当作 SSE 或模型生成流接口。
 - 上游 HTTP 状态透传；响应按 UTF-8 文本处理，无法解码时使用 `{}`，Content-Type 被设为 application/json。不能承诺二进制代理。
-- 请求头不是全部透传；仅处理上述头和桌面为 ChatGPT / Google 等上游补充的特定头。
+- 请求头不是全部透传；仅处理上述头和桌面为 ChatGPT 等上游补充的特定头。
 - 缺少或无法解析 target：400 文本 `Missing target parameter`；网络异常：502 JSON，包含 error、code 和 message。
 - 只接受 HTTPS、默认或 443 端口、无用户名密码和 fragment 的供应商查询 URL；精确限制域名、路径与方法。不支持的目标返回 `400 / unsupported_provider_request`。禁止跟随上游重定向。Agent、桌面 API 和任意其他网址均不得使用此入口。
-- GET 允许 chatgpt.com 的 `/backend-api/wham/usage`、`/backend-api/subscriptions`、`/backend-api/wham/rate-limit-reset-credits`，以及 api.deepseek.com 的 `/user/balance`。POST 只允许 daily-cloudcode-pa.googleapis.com 的 `/v1internal:loadCodeAssist`、`/v1internal:retrieveUserQuotaSummary`。新增供应商接口须更新服务端允许列表。
+- GET 允许 chatgpt.com 的 `/backend-api/wham/usage`、`/backend-api/subscriptions`、`/backend-api/wham/rate-limit-reset-credits`，以及 api.deepseek.com 的 `/user/balance`。新增供应商接口须更新服务端允许列表。
 
 目前没有“不向调用应用交付供应商凭证、按桌面连接 ID 自动注入认证”的统一代理 API。如果后续希望应用只配置当前服务 Token 就能刷新任意供应商，应单独设计服务器端连接代理接口；不要把此能力写成现有功能。
 
@@ -376,7 +375,7 @@ const upstreamData = await response.json();
 }
 ```
 
-`exportedAt` 为 ISO 8601；accounts 元素的 id、provider、label、tokenOrKey 均为字符串。导出启用的 Codex / Gemini OAuth access token，以及 DeepSeek / OpenCode API Key，读取失败时 tokenOrKey 可能为空字符串。账号 ID 可与快照 connections 对应。
+`exportedAt` 为 ISO 8601；accounts 元素的 id、provider、label、tokenOrKey 均为字符串。导出启用的 Codex OAuth access token，以及 DeepSeek / OpenCode API Key，读取失败时 tokenOrKey 可能为空字符串。账号 ID 可与快照 connections 对应。
 
 这是明文凭证导出，不是普通健康查询。只展示任务、宠物和已有额度的应用无需调用。静态文档站不调用此接口，不存储凭证，不把真实响应加入搜索索引。
 
@@ -722,7 +721,7 @@ HTTP framing 另有限制：头部 16 KiB、普通正文 1 MiB、接收 deadline
 
 会话页面：导入桌面限时授权 → catalog → 指定 Agent/runtime sessions → messages 历史 → 已注册会话 sync → 带 cursor 的 fetch SSE → 按最新控制能力显示操作 → 同 key 接单/查询 → 离开时取消流。列表历史与受管实时会话不是同一个启用条件。
 
-current next 实际 ChatGPT 读取 Adapter 已接入。统一 registry/服务支持扩展 Adapter，但不能把 DeepSeek/Google 的首页状态 logo 视为它们已支持统一聊天/控制。App VIP 与生产 Web 锁定逻辑属于产品权限；开发授权只为开发联验，不替代 TomoServer 会员验证。
+current next 实际 ChatGPT 读取 Adapter 已接入。统一 registry/服务支持扩展 Adapter，但不能把 首页的供应商 logo 视为它们已支持统一聊天/控制。App VIP 与生产 Web 锁定逻辑属于产品权限；开发授权只为开发联验，不替代 TomoServer 会员验证。
 
 ## 21. Next.js 文档站与桌面端口服务
 

@@ -4,7 +4,6 @@ set -euo pipefail
 APP_NAME="Tomo"
 BINARY_NAME="Tomo"
 BRIDGE_BINARY_NAME="TomoAgentBridge"
-VALIDATE_OAUTH_CONFIG_ONLY="false"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${ROOT_DIR}"
 
@@ -30,9 +29,7 @@ if [[ "${1:-}" == "--validate-pets" ]]; then
   exit 0
 fi
 
-if [[ "${1:-}" == "--validate-oauth-config" ]]; then
-  VALIDATE_OAUTH_CONFIG_ONLY="true"
-elif [[ "$#" -gt 0 ]]; then
+if [[ "$#" -gt 0 ]]; then
   echo "Unknown option: $1" >&2
   exit 2
 fi
@@ -46,72 +43,11 @@ DMG_PATH="${DIST_DIR}/${APP_NAME}-${VERSION}.dmg"
 DMG_VOLUME_NAME="${APP_NAME} ${VERSION}"
 DMG_STAGING_DIR="${DIST_DIR}/dmg-staging"
 BUILD_LOG="$(mktemp -t tomo-build)"
-GEMINI_OAUTH_CONFIG_SOURCE=""
-GEMINI_OAUTH_CONFIG_TEMP=""
-
 cleanup_build_log() {
   rm -f "${BUILD_LOG}"
-  if [[ -n "${GEMINI_OAUTH_CONFIG_TEMP}" ]]; then
-    rm -f "${GEMINI_OAUTH_CONFIG_TEMP}"
-  fi
 }
 
 trap cleanup_build_log EXIT
-
-validate_gemini_oauth_config() {
-  local config_path="$1" client_id
-  plutil -lint "${config_path}" >/dev/null
-  client_id="$(plutil -extract clientID raw -o - "${config_path}" 2>/dev/null || true)"
-  [[ -n "${client_id}" ]]
-}
-
-prepare_gemini_oauth_config() {
-  local explicit_path="${TOMO_GEMINI_OAUTH_CONFIG_PLIST:-}"
-  local local_path="Resources/GeminiOAuthConfig.plist"
-  local client_id="${TOMO_GEMINI_OAUTH_CLIENT_ID:-}"
-  local legacy_client_secret="${TOMO_GEMINI_OAUTH_LEGACY_CLIENT_SECRET:-}"
-
-  if [[ -n "${explicit_path}" ]]; then
-    [[ -f "${explicit_path}" ]] || {
-      echo "Gemini OAuth config file not found: ${explicit_path}" >&2
-      exit 1
-    }
-    GEMINI_OAUTH_CONFIG_SOURCE="${explicit_path}"
-  elif [[ -n "${client_id}" ]]; then
-    GEMINI_OAUTH_CONFIG_TEMP="$(mktemp -t tomo-gemini-oauth).plist"
-    plutil -create xml1 "${GEMINI_OAUTH_CONFIG_TEMP}"
-    plutil -insert clientID -string "${client_id}" "${GEMINI_OAUTH_CONFIG_TEMP}"
-    if [[ -n "${legacy_client_secret}" ]]; then
-      plutil -insert legacyClientSecret -string "${legacy_client_secret}" "${GEMINI_OAUTH_CONFIG_TEMP}"
-    fi
-    GEMINI_OAUTH_CONFIG_SOURCE="${GEMINI_OAUTH_CONFIG_TEMP}"
-  elif [[ -f "${local_path}" ]]; then
-    GEMINI_OAUTH_CONFIG_SOURCE="${local_path}"
-  fi
-
-  if [[ -n "${GEMINI_OAUTH_CONFIG_SOURCE}" ]]; then
-    if ! validate_gemini_oauth_config "${GEMINI_OAUTH_CONFIG_SOURCE}"; then
-      echo "Gemini OAuth config must contain a non-empty clientID." >&2
-      exit 1
-    fi
-    return
-  fi
-
-  if [[ "${TOMO_REQUIRE_GEMINI_OAUTH_CONFIG:-0}" == "1" ]]; then
-    echo "Gemini OAuth config is required for release builds." >&2
-    echo "Provide TOMO_GEMINI_OAUTH_CONFIG_PLIST or TOMO_GEMINI_OAUTH_CLIENT_ID." >&2
-    exit 1
-  fi
-
-  echo "Warning: Gemini OAuth config not supplied; this development build cannot add Gemini accounts." >&2
-}
-
-prepare_gemini_oauth_config
-
-if [[ "${VALIDATE_OAUTH_CONFIG_ONLY}" == "true" ]]; then
-  echo "Gemini OAuth config validation passed."
-  exit 0
-fi
 
 if [[ ! -f /opt/homebrew/lib/libzstd.dylib ]]; then
   echo "Missing zstd build dependency. Install it with: brew install zstd" >&2
@@ -182,11 +118,6 @@ if [[ -f "../../target/release/tomo-gateway" ]]; then
   chmod +x "${APP_BUNDLE}/Contents/Helpers/TomoGateway"
 fi
 cp "Resources/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
-
-# OAuth 配置只进入最终 App bundle，不进入源码仓库；临时配置由 EXIT trap 删除。
-if [[ -n "${GEMINI_OAUTH_CONFIG_SOURCE}" ]]; then
-  cp "${GEMINI_OAUTH_CONFIG_SOURCE}" "${APP_BUNDLE}/Contents/Resources/GeminiOAuthConfig.plist"
-fi
 
 cp "Resources/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
 cp "../landing/public/brand/tomo-logo.webp" "${APP_BUNDLE}/Contents/Resources/tomo-logo.webp"

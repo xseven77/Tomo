@@ -28,7 +28,6 @@ enum BrandAssetID: String, Sendable {
         switch id {
         case .deepSeek: .deepSeek
         case .openCodeGo, .openCodeZen: .openCode
-        case .gemini: .googleGemini
         default: .codex
         }
     }

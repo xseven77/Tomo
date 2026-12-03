@@ -380,30 +380,6 @@ final class MobileSyncManager {
                             quotaUnit: "percent"
                         )
                     )
-                } else if let conn = store.geminiConnections.first(where: { store.connectionKey(for: $0) == key }), conn.isEnabled {
-                    let isConnected = conn.authenticationState == .connected
-                    connections.append(
-                        MobileConnectionPayload(
-                            id: conn.id.rawValue.uuidString,
-                            provider: "gemini",
-                            label: conn.label,
-                            isHealthy: isConnected,
-                            shortWindowRemaining: conn.geminiFiveHourRemaining,
-                            weeklyRemaining: conn.geminiWeeklyRemaining,
-                            balance: nil,
-                            accountName: conn.displayName ?? conn.label,
-                            email: conn.email ?? conn.label,
-                            planName: conn.planName ?? conn.tier ?? "Google AI Pro",
-                            shortWindowLabel: "5小时额度",
-                            shortWindowResetAt: conn.geminiFiveHourResetDesc,
-                            weeklyWindowLabel: "本周额度",
-                            weeklyWindowResetAt: conn.geminiWeeklyResetDesc,
-                            claudeGptFiveHourRemaining: conn.claudeGptFiveHourRemaining,
-                            claudeGptWeeklyRemaining: conn.claudeGptWeeklyRemaining,
-                            statusColor: isConnected ? "green" : "amber",
-                            quotaUnit: "ratio"
-                        )
-                    )
                 } else if let conn = store.deepSeekConnections.first(where: { store.connectionKey(for: $0) == key }), conn.isEnabled {
                     connections.append(Self.connectionPayload(for: conn))
                 } else if let conn = store.openCodeConnections.first(where: { store.connectionKey(for: $0) == key }), conn.isEnabled {
@@ -505,22 +481,6 @@ final class MobileSyncManager {
                     MobileCredentialAccountPayload(
                         id: conn.id.rawValue.uuidString,
                         provider: "codex",
-                        label: conn.label,
-                        tokenOrKey: token
-                    )
-                )
-            }
-            for conn in store.geminiConnections where conn.isEnabled {
-                let token: String = {
-                    guard let geminiToken = GeminiOAuthTokenStore().load(handle: conn.id.rawValue.uuidString) else {
-                        return ""
-                    }
-                    return geminiToken.accessToken
-                }()
-                accounts.append(
-                    MobileCredentialAccountPayload(
-                        id: conn.id.rawValue.uuidString,
-                        provider: "gemini",
                         label: conn.label,
                         tokenOrKey: token
                     )

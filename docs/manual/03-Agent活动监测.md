@@ -92,8 +92,7 @@ TomoAgentBridge --agent <id> --surface <id> --connection <uuid> \
 
 | Agent | 行为 | 当前状态 |
 |---|---|---|
-| Codex | 深链 `codex://threads/<id>`；失败回退打开 ChatGPT.app / Codex.app | 启用（`canOpen` 仅对 Codex/Antigravity 为 true，`:11-13`） |
-| Antigravity | 打开 `/Applications/Antigravity.app` | 启用 |
+| Codex | 深链 `codex://threads/<id>`；失败回退打开 ChatGPT.app / Codex.app | 启用（`canOpen` 仅对 Codex 为 true，`:11-13`） |
 | Hermes | `hermes desktop` 启动 Electron 桌面端 | 代码就绪，暂未启用（等官方会话深链） |
 | DSH | 打开本地 Web UI `http://127.0.0.1:3080/sessions/<id>` | 代码就绪，暂未启用 |
 

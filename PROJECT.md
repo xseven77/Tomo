@@ -6,7 +6,7 @@ Tomo is a native Swift/SwiftUI macOS menu-bar app (accessory mode) paired with a
 
 Implemented:
 
-1. Multi-provider account and quota monitoring for Codex (OpenAI OAuth PKCE), Google Gemini (OAuth), DeepSeek, and OpenCode (Go/Zen) API keys, with unified refresh, per-account credential files, and carousel display.
+1. Multi-provider account and quota monitoring for Codex (OpenAI OAuth PKCE), DeepSeek, and OpenCode (Go/Zen) API keys, with unified refresh, per-account credential files, and carousel display.
 2. Multi-agent activity monitoring for Codex, DeepSeek Harness (DSH), Hermes, Antigravity, and Pi — passive, read-only discovery from local session/state files (SQLite, JSONL, zstd archives) plus a Unix-socket event bridge; no hooks are injected into any agent.
 3. A local LLM gateway built from the Rust workspace (`crates/gateway-server` → `tomo-gateway`), supervised as a helper subprocess on `127.0.0.1:58349` with local bearer-token auth. It proxies OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages, routes across accounts (smooth round-robin or pinned with automatic failover), brokers keys, and records telemetry.
 4. Model health inspection: scheduled + manual probes per account, strict `/v1/models` filtering, full diagnostics on `/v1/models/all`, persisted failure reasons and latencies.
@@ -45,7 +45,7 @@ Tomo/
 
 - Use Swift + SwiftUI with AppKit where macOS status-item, notch, and window behavior requires it.
 - Keep the non-public ChatGPT `wham` and `subscriptions` endpoints isolated in `CodexUsageService` and `TomoParser`.
-- Store all provider credentials as isolated files with mode `0600` under `~/Library/Application Support/Tomo/` (Codex OAuth under `Runtimes/Codex/<UUID>/`, Gemini under `gemini_oauth/`, DeepSeek/OpenCode under dedicated credential directories); migrate and remove legacy Keychain entries when found. Keychain remains in use only for gateway-side key escrow (`GatewaySecretBroker`).
+- Store all provider credentials as isolated files with mode `0600` under `~/Library/Application Support/Tomo/` (Codex OAuth under `Runtimes/Codex/<UUID>/`, DeepSeek/OpenCode under dedicated credential directories); migrate and remove legacy Keychain entries when found. Keychain remains in use only for gateway-side key escrow (`GatewaySecretBroker`).
 - Store the last successful quota snapshot and companion statistics in Application Support.
 - Read agent session/state files (Codex SQLite/JSONL, DSH zstd, Hermes SQLite, Antigravity transcripts, Pi JSONL) locally and read-only; the activity parser derives task state and a truncated visible summary only — it never persists, uploads, or renders model reasoning, raw tool arguments, complete prompts, tokens, or environment variables.
 - Read Codex pet configuration read-only except when the user explicitly selects or installs a pet.

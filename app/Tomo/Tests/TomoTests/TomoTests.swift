@@ -310,7 +310,6 @@ final class TomoTests: XCTestCase {
         XCTAssertEqual(proxy.proxyURL, "http://127.0.0.1:7897")
         let environment = proxy.applying(to: ["KEEP": "value"])
         XCTAssertEqual(environment["HTTPS_PROXY"], proxy.proxyURL)
-        XCTAssertEqual(environment["TOMO_GEMINI_PROXY"], proxy.proxyURL)
         XCTAssertEqual(
             environment["NO_PROXY"],
             "localhost,127.0.0.1,::1,*.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16"
@@ -1057,100 +1056,6 @@ final class TomoTests: XCTestCase {
         )
     }
 
-    func testGeminiNotchQuotaSegmentsUseIndependentHealthColors() {
-        let connection = GeminiAccountConnection(
-            id: ConnectionID(rawValue: UUID()),
-            label: "Gemini Test",
-            credentialHandle: "gemini-test",
-            authenticationState: .connected,
-            planName: "Google AI Pro",
-            geminiWeeklyRemaining: 0.70,
-            geminiFiveHourRemaining: 0.10,
-            createdAt: Date()
-        )
-
-        let tick = StatusBarProviderTickFactory.geminiTick(connection)
-
-        XCTAssertEqual(tick.providerName, "Gemini")
-        XCTAssertEqual(tick.detailText, "Google AI Pro")
-        XCTAssertEqual(tick.quotaText, "5h 10% · 周 70%")
-        XCTAssertEqual(tick.quotaSegments, [
-            StatusBarQuotaSegment(text: "5h 10%", health: .red),
-            StatusBarQuotaSegment(text: "周 70%", health: .green)
-        ])
-    }
-
-    func testGeminiNotchUsesGrayUnavailableCopyInsteadOfCachedOrPartialQuota() {
-        let staleConnection = GeminiAccountConnection(
-            id: ConnectionID(rawValue: UUID()),
-            label: "Gemini Stale",
-            credentialHandle: "gemini-stale",
-            authenticationState: .connected,
-            planName: "Antigravity Free",
-            geminiWeeklyRemaining: 1,
-            geminiFiveHourRemaining: 1,
-            rateLimitState: "quota_unavailable",
-            createdAt: Date()
-        )
-        let partialConnection = GeminiAccountConnection(
-            id: ConnectionID(rawValue: UUID()),
-            label: "Gemini Partial",
-            credentialHandle: "gemini-partial",
-            authenticationState: .connected,
-            planName: "Antigravity Free",
-            geminiWeeklyRemaining: 1,
-            rateLimitState: "normal",
-            createdAt: Date()
-        )
-
-        for tick in [
-            StatusBarProviderTickFactory.geminiTick(staleConnection),
-            StatusBarProviderTickFactory.geminiTick(partialConnection)
-        ] {
-            XCTAssertEqual(tick.quotaText, "额度暂不可查询")
-            XCTAssertEqual(tick.quotaHealth, .gray)
-            XCTAssertEqual(tick.quotaSegments, [
-                StatusBarQuotaSegment(text: "额度暂不可查询", health: .gray)
-            ])
-        }
-    }
-
-    func testGeminiQuotaPrefersIndependentAbsoluteResetTimesWhenFiveHourQuotaIsExhausted() throws {
-        let response: [String: Any] = [
-            "groups": [[
-                "displayName": "Gemini Models",
-                "buckets": [
-                    [
-                        "bucketId": "gemini-weekly",
-                        "displayName": "Weekly Limit Remaining",
-                        "window": "weekly",
-                        "remainingFraction": 0.81,
-                        // Reproduces the transient upstream description mix-up.
-                        "description": "It will fully refresh in 34 minutes.",
-                        "resetTime": "2026-09-17T18:21:26Z"
-                    ],
-                    [
-                        "bucketId": "gemini-5h",
-                        "displayName": "Five Hour Limit Remaining",
-                        "window": "5h",
-                        "remainingFraction": 0.0,
-                        "description": "It will fully refresh in 34 minutes.",
-                        "resetTime": "2026-09-13T05:35:00Z"
-                    ]
-                ]
-            ]]
-        ]
-        let data = try JSONSerialization.data(withJSONObject: response)
-
-        let quota = try AntigravityRemoteQuota.parse(data: data)
-
-        XCTAssertEqual(quota.geminiWeekly, 0.81)
-        XCTAssertEqual(quota.geminiWeeklyReset, "2026-09-17T18:21:26Z")
-        XCTAssertEqual(quota.geminiFiveHour, 0.0)
-        XCTAssertEqual(quota.geminiFiveHourReset, "2026-09-13T05:35:00Z")
-        XCTAssertNotEqual(quota.geminiWeeklyReset, quota.geminiFiveHourReset)
-    }
-
     func testModelCheckStatusDecodesLiveResultsAndSupportsLegacyPayloads() throws {
         let liveData = Data(#"""
         {
@@ -1209,24 +1114,6 @@ final class TomoTests: XCTestCase {
     }
 
     func testNotchProviderTickFactoryPopulatesResetTimeText() throws {
-        // 1. Gemini with reset desc
-        let gemini = GeminiAccountConnection(
-            id: ConnectionID(rawValue: UUID()),
-            label: "Gemini Pro",
-            credentialHandle: "gemini-pro",
-            authenticationState: .connected,
-            planName: "Google AI Pro",
-            geminiWeeklyRemaining: 0.85,
-            geminiWeeklyResetDesc: "2 days",
-            geminiFiveHourRemaining: 0.90,
-            geminiFiveHourResetDesc: "3 hours",
-            createdAt: Date()
-        )
-        let geminiTick = StatusBarProviderTickFactory.geminiTick(gemini)
-        XCTAssertNotNil(geminiTick.resetTimeText)
-        XCTAssertTrue(geminiTick.resetTimeText?.contains("后") == true || geminiTick.resetTimeText?.contains("重置") == true)
-
-        // 2. Codex with reset time
         var snapshot = CodexUsageSnapshot.preview
         snapshot.shortWindow = UsageWindow(label: "5 小时", remaining: 10, total: 100, resetsAt: "2026-07-07 18:30:00")
         let codexTick = try XCTUnwrap(StatusBarProviderTickFactory.codexTick(
@@ -1239,7 +1126,7 @@ final class TomoTests: XCTestCase {
         XCTAssertNotNil(codexTick.resetTimeText)
         XCTAssertTrue(codexTick.resetTimeText?.hasSuffix("重置") == true)
 
-        // 3. DeepSeek has no reset time
+        // DeepSeek has no reset time
         let deepSeek = DeepSeekAPIConnection(
             id: ConnectionID(rawValue: UUID()),
             label: "DeepSeek Primary",

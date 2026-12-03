@@ -51,7 +51,7 @@ final class UserDataBackupManagerTests: XCTestCase {
           ],
           "deepSeekConnections": [],
           "openCodeConnections": [],
-          "connectionOrder": ["codex.e621e1f8-c36c-495a-93fc-0c247a3e6e5f"]
+          "connectionOrder": ["gemini.a1b2c3d4-e5f6-7890-1234-56789abcdef0", "codex.e621e1f8-c36c-495a-93fc-0c247a3e6e5f"]
         }
         """
         try mockConnections.write(to: appSupportDir.appendingPathComponent("connections-v1.json"), atomically: true, encoding: .utf8)
@@ -102,13 +102,29 @@ final class UserDataBackupManagerTests: XCTestCase {
 
         // 7. Inspect summary
         let summary = try manager.inspectBackup(from: backupFile)
+        let backupText = try String(contentsOf: backupFile, encoding: .utf8)
+        XCTAssertFalse(backupText.contains("geminiConnections"))
+        XCTAssertFalse(backupText.contains("geminiOAuthTokens"))
+        XCTAssertFalse(backupText.contains("refresh-456"))
         XCTAssertEqual(summary.codexAccountsCount, 1)
-        XCTAssertEqual(summary.geminiAccountsCount, 1)
         XCTAssertEqual(summary.customPetsCount, 1)
         XCTAssertTrue(summary.hasGatewaySettings)
         XCTAssertEqual(summary.themeAccentColor, "#007AFF")
         XCTAssertEqual(summary.themeAccentEndColor, "#3529FF")
         XCTAssertEqual(summary.themeLogoFamily, "pure_go")
+
+        let storage = ConnectionRegistryStorage(fileURL: appSupportDir.appendingPathComponent("connections-v1.json"))
+        let legacyDirectory = appSupportDir.appendingPathComponent("gemini_credentials", isDirectory: true)
+        try FileManager.default.createDirectory(at: legacyDirectory, withIntermediateDirectories: true)
+        try storage.removeRetiredProviderData()
+        try storage.removeRetiredProviderData()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oauthDir.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyDirectory.path))
+        let cleanedData = try Data(contentsOf: storage.fileURL)
+        let cleaned = try XCTUnwrap(JSONSerialization.jsonObject(with: cleanedData) as? [String: Any])
+        XCTAssertNil(cleaned["geminiConnections"])
+        XCTAssertEqual(cleaned["connectionOrder"] as? [String], ["codex.e621e1f8-c36c-495a-93fc-0c247a3e6e5f"])
+        XCTAssertEqual((cleaned["codexAccounts"] as? [Any])?.count, 1)
     }
 
     func testImportBackupPackageRestoresAllFilesAndDefaults() throws {
@@ -148,7 +164,15 @@ final class UserDataBackupManagerTests: XCTestCase {
             appSupportURL: sourceDir,
             defaults: testDefaults
         )
-        let package = try sourceManager.createBackupPackage()
+        let currentPackage = try sourceManager.createBackupPackage()
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(currentPackage)) as? [String: Any])
+        legacy["connectionsJson"] = mockConn
+        legacy["geminiOAuthTokens"] = ["legacy.json": #"{"refreshToken":"removed"}"#]
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let package = try decoder.decode(TomoBackupPackage.self, from: JSONSerialization.data(withJSONObject: legacy))
 
         // Target restore directory & defaults
         let targetDir = tempDir.appendingPathComponent("TargetAppSupport", isDirectory: true)
@@ -168,6 +192,8 @@ final class UserDataBackupManagerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: restoredConnFile.path))
         let restoredConnStr = try String(contentsOf: restoredConnFile, encoding: .utf8)
         XCTAssertTrue(restoredConnStr.contains("DeepSeek Main"))
+        XCTAssertFalse(restoredConnStr.contains("geminiConnections"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: targetDir.appendingPathComponent("gemini_oauth").path))
 
         // Verify restored deepseek credentials
         let restoredCredFile = targetDir.appendingPathComponent("deepseek_credentials/ds-key-1.json")

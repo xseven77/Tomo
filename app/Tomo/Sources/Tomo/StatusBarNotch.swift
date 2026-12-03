@@ -268,7 +268,6 @@ extension BrandAssetID {
         }
         let lower = name.lowercased()
         if lower.contains("codex") { return .codex }
-        if lower.contains("gemini") { return .googleGemini }
         if lower.contains("antigravity") { return .antigravity }
         if lower.contains("hermes") { return .hermesAgent }
         if lower.contains("deepseek") { return .deepSeek }
@@ -396,69 +395,4 @@ enum StatusBarProviderTickFactory {
         )
     }
 
-    /// Google Gemini 账号连接。
-    static func geminiTick(_ connection: GeminiAccountConnection) -> StatusBarProviderTick {
-        let connected = connection.authenticationState == .connected
-        let isRateLimited = connection.rateLimitState == "rate_limited"
-        let requiresAccountValidation = connection.rateLimitState == "account_validation_required"
-        let hasCompleteQuota = connection.geminiWeeklyRemaining != nil
-            && connection.geminiFiveHourRemaining != nil
-        let isQuotaUnavailable = connection.rateLimitState == "quota_unavailable"
-            || connection.rateLimitState == "unauthorized"
-            || !hasCompleteQuota
-        var segments: [StatusBarQuotaSegment] = []
-        let quotaText: String
-        if isRateLimited {
-            quotaText = "限流中"
-            segments = [StatusBarQuotaSegment(text: "限流中", health: .yellow)]
-        } else if requiresAccountValidation {
-            quotaText = "需要验证账号"
-            segments = [StatusBarQuotaSegment(text: quotaText, health: .yellow)]
-        } else if isQuotaUnavailable {
-            quotaText = "额度暂不可查询"
-            segments = [StatusBarQuotaSegment(text: quotaText, health: .gray)]
-        } else if let weekly = connection.geminiWeeklyRemaining, let fiveHour = connection.geminiFiveHourRemaining {
-            segments = [
-                percentageSegment(label: "5h", ratio: fiveHour, isConnected: connected),
-                percentageSegment(label: "周", ratio: weekly, isConnected: connected)
-            ]
-            quotaText = joinedQuotaText(segments)
-        } else {
-            quotaText = "额度暂不可查询"
-            segments = [StatusBarQuotaSegment(text: quotaText, health: .gray)]
-        }
-        let health: QuotaHealthLevel = if requiresAccountValidation {
-            .yellow
-        } else if isQuotaUnavailable {
-            .gray
-        } else if !connected {
-            .gray
-        } else if isRateLimited {
-            .yellow
-        } else {
-            segments.first?.health ?? .gray
-        }
-        let friendlyName = GatewayStore.friendlyAccountName(
-            displayName: connection.displayName,
-            email: connection.email,
-            fallbackLabel: connection.label
-        )
-        let resetRaw = connection.geminiFiveHourResetDesc ?? connection.geminiWeeklyResetDesc
-        let resetTimeText: String? = if !isQuotaUnavailable && !requiresAccountValidation {
-            GeminiQuotaResetFormatter.displayText(resetRaw)
-        } else {
-            nil
-        }
-        return StatusBarProviderTick(
-            id: "gemini.\(connection.id.rawValue.uuidString.lowercased())",
-            providerName: "Gemini",
-            accountName: friendlyName,
-            asset: .googleGemini,
-            quotaText: quotaText,
-            detailText: connection.resolvedPlanDisplayName,
-            quotaHealth: health,
-            quotaSegments: segments,
-            resetTimeText: resetTimeText
-        )
-    }
 }

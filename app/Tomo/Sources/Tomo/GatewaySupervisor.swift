@@ -211,15 +211,8 @@ public final class GatewaySupervisor {
             let tokenToUse = localToken.isEmpty ? settings.authToken : localToken
             self.localToken = tokenToUse
             proc.arguments = ["--host", bindHost, "--port", "58349", "--token", tokenToUse, "--auto-check"]
-            var environment = AppNetworkProxyConfiguration.load()
+            let environment = AppNetworkProxyConfiguration.load()
                 .applying(to: ProcessInfo.processInfo.environment)
-            let geminiOAuth = GeminiOAuthConfiguration.load()
-            if geminiOAuth.isConfigured {
-                // The helper refreshes the user-owned OAuth token when needed.
-                // Only the public OAuth client ID is passed; no API key or
-                // refresh token is exposed through the process environment.
-                environment[GeminiOAuthConfiguration.clientIDEnvironmentKey] = geminiOAuth.clientID
-            }
             proc.environment = environment
             proc.standardOutput = outPipe
             proc.standardError = errPipe

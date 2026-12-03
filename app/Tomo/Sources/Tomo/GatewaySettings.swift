@@ -417,13 +417,9 @@ public struct GatewaySettings: Codable, Equatable, Sendable {
         if consolidatedProviders.contains(where: { $0.lowercased() == normalized }) {
             return true
         }
-        // Aliases check (e.g. codex/openai, gemini/google)
+        // Aliases check (e.g. codex/openai)
         if (normalized == "openai" || normalized == "codex") &&
             consolidatedProviders.contains(where: { $0.lowercased() == "openai" || $0.lowercased() == "codex" }) {
-            return true
-        }
-        if (normalized == "google" || normalized == "gemini") &&
-            consolidatedProviders.contains(where: { $0.lowercased() == "google" || $0.lowercased() == "gemini" }) {
             return true
         }
         // Backwards compatibility: if consolidatedProviders is empty, fallback to modelConsolidationEnabled
@@ -438,7 +434,7 @@ public struct GatewaySettings: Codable, Equatable, Sendable {
         var current = Set(consolidatedProviders.map { $0.lowercased() })
         // If it was fallbacking to legacy modelConsolidationEnabled, populate current set first
         if consolidatedProviders.isEmpty && modelConsolidationEnabled {
-            current = ["openai", "google", "deepseek", "opencode"]
+            current = ["openai", "deepseek", "opencode"]
         }
         if enabled {
             current.insert(normalized)
@@ -446,8 +442,6 @@ public struct GatewaySettings: Codable, Equatable, Sendable {
             current.remove(normalized)
             if normalized == "openai" { current.remove("codex") }
             if normalized == "codex" { current.remove("openai") }
-            if normalized == "google" { current.remove("gemini") }
-            if normalized == "gemini" { current.remove("google") }
         }
         self.consolidatedProviders = Array(current).sorted()
         // Synchronize modelConsolidationEnabled as true if any provider is enabled
@@ -465,11 +459,6 @@ public struct GatewaySettings: Codable, Equatable, Sendable {
            let mode = ProviderRoutingMode(rawValue: modeStr) {
             return mode
         }
-        if (normalized == "google" || normalized == "gemini"),
-           let modeStr = providerRoutingModes["google"] ?? providerRoutingModes["gemini"],
-           let mode = ProviderRoutingMode(rawValue: modeStr) {
-            return mode
-        }
         return .smooth
     }
 
@@ -478,21 +467,15 @@ public struct GatewaySettings: Codable, Equatable, Sendable {
         providerRoutingModes[normalized] = mode.rawValue
         if normalized == "openai" { providerRoutingModes["codex"] = mode.rawValue }
         if normalized == "codex" { providerRoutingModes["openai"] = mode.rawValue }
-        if normalized == "google" { providerRoutingModes["gemini"] = mode.rawValue }
-        if normalized == "gemini" { providerRoutingModes["google"] = mode.rawValue }
 
         if let pinnedAccountId, !pinnedAccountId.isEmpty {
             providerPinnedAccounts[normalized] = pinnedAccountId
             if normalized == "openai" { providerPinnedAccounts["codex"] = pinnedAccountId }
             if normalized == "codex" { providerPinnedAccounts["openai"] = pinnedAccountId }
-            if normalized == "google" { providerPinnedAccounts["gemini"] = pinnedAccountId }
-            if normalized == "gemini" { providerPinnedAccounts["google"] = pinnedAccountId }
         } else if mode != .pinnedAccount {
             providerPinnedAccounts.removeValue(forKey: normalized)
             if normalized == "openai" { providerPinnedAccounts.removeValue(forKey: "codex") }
             if normalized == "codex" { providerPinnedAccounts.removeValue(forKey: "openai") }
-            if normalized == "google" { providerPinnedAccounts.removeValue(forKey: "gemini") }
-            if normalized == "gemini" { providerPinnedAccounts.removeValue(forKey: "google") }
         }
     }
 
@@ -504,10 +487,29 @@ public struct GatewaySettings: Codable, Equatable, Sendable {
         if normalized == "openai" || normalized == "codex" {
             return providerPinnedAccounts["openai"] ?? providerPinnedAccounts["codex"]
         }
-        if normalized == "google" || normalized == "gemini" {
-            return providerPinnedAccounts["google"] ?? providerPinnedAccounts["gemini"]
-        }
         return nil
+    }
+
+    fileprivate mutating func removeRetiredProviderSettings() -> Bool {
+        let retired = Set(["google", "gemini"])
+        let priorConsolidated = consolidatedProviders
+        let priorModes = providerRoutingModes
+        let priorPins = providerPinnedAccounts
+        let priorTasks = automationTasks
+        consolidatedProviders.removeAll { retired.contains($0.lowercased()) }
+        if !priorConsolidated.isEmpty && consolidatedProviders.isEmpty {
+            modelConsolidationEnabled = false
+        }
+        providerRoutingModes = providerRoutingModes.filter { !retired.contains($0.key.lowercased()) }
+        providerPinnedAccounts = providerPinnedAccounts.filter { !retired.contains($0.key.lowercased()) }
+        automationTasks = automationTasks.compactMap { task in
+            var updated = task
+            updated.providers.removeAll { retired.contains($0.lowercased()) }
+            // An empty provider filter means all providers. Don't widen a retired-only task.
+            return !task.providers.isEmpty && updated.providers.isEmpty ? nil : updated
+        }
+        return priorConsolidated != consolidatedProviders || priorModes != providerRoutingModes
+            || priorPins != providerPinnedAccounts || priorTasks != automationTasks
     }
 }
 
@@ -524,13 +526,15 @@ public struct GatewaySettingsStorage: @unchecked Sendable {
     public func load() -> GatewaySettings {
         let decoder = JSONDecoder()
         guard let data = try? Data(contentsOf: fileURL),
-              let settings = try? decoder.decode(GatewaySettings.self, from: data) else {
+              var settings = try? decoder.decode(GatewaySettings.self, from: data) else {
             let newSettings = GatewaySettings()
             try? save(newSettings)
             return newSettings
         }
-        if let rawJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           (rawJson["authToken"] as? String)?.isEmpty ?? true || (rawJson["authToken"] as? String) == "tomo-local-token" {
+        let retiredSettingsRemoved = settings.removeRetiredProviderSettings()
+        let rawJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let rawToken = rawJson?["authToken"] as? String
+        if retiredSettingsRemoved || (rawToken?.isEmpty ?? true) || rawToken == "tomo-local-token" {
             try? save(settings)
         }
         return settings

@@ -103,7 +103,7 @@ public struct GatewayLogEntry: Identifiable, Equatable, Sendable {
 ///
 /// 聚合两个日志来源（均为 `[unix_epoch] 消息` 行格式）：
 /// - `gateway-supervisor.log`：Swift 守护进程捕获的 Rust stderr + 生命周期诊断；
-/// - `gateway.log`：Rust gateway 二进制自身写入的运行错误（如 Gemini OAuth 上游连接失败）。
+/// - `gateway.log`：Rust gateway 二进制自身写入的运行错误。
 ///
 /// 级别无法从原始行直接读取，这里按关键词语义推断，便于 UI 上用颜色区分。
 ///

@@ -114,7 +114,8 @@ final class AgentEventSocketService: @unchecked Sendable {
         guard let event = try? decoder.decode(
             NormalizedAgentEvent.self,
             from: Data(buffer.prefix(Int(count)))
-        ), event.schemaVersion == NormalizedAgentEvent.currentSchemaVersion else {
+        ), event.schemaVersion == NormalizedAgentEvent.currentSchemaVersion,
+           event.agentID != .antigravity else {
             return
         }
         handler?(event)

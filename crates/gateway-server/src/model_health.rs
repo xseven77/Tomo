@@ -611,7 +611,6 @@ impl ModelHealthEngine {
         let mut grand_skipped = 0;
 
         let sections = [
-            ("google", "Google Gemini", "geminiConnections", "google"),
             ("openai", "OpenAI / ChatGPT", "codexAccounts", "openai"),
             ("deepseek", "DeepSeek", "deepSeekConnections", "deepseek"),
             ("opencode", "OpenCode", "openCodeConnections", "opencode"),
@@ -860,7 +859,7 @@ impl ModelHealthEngine {
         }
         matches!(
             (q.as_str(), t.as_str()),
-            ("codex", "openai") | ("openai", "codex") | ("gemini", "google") | ("google", "gemini")
+            ("codex", "openai") | ("openai", "codex")
         )
     }
 
@@ -878,7 +877,6 @@ impl ModelHealthEngine {
         let mut targets = Vec::new();
 
         let sections = [
-            ("google", "Google Gemini", "geminiConnections", "google"),
             ("openai", "OpenAI / ChatGPT", "codexAccounts", "openai"),
             ("deepseek", "DeepSeek", "deepSeekConnections", "deepseek"),
             ("opencode", "OpenCode", "openCodeConnections", "opencode"),
@@ -1178,8 +1176,6 @@ impl ModelHealthEngine {
 
         if upstream.codex_home.is_some() {
             self.probe_codex(&upstream, &target.raw_model)
-        } else if upstream.provider_name == "Google Gemini" {
-            self.probe_gemini(&upstream, &target.raw_model)
         } else {
             self.probe_generic_chat(&upstream, &target.raw_model)
         }
@@ -1233,138 +1229,6 @@ impl ModelHealthEngine {
             Ok(Ok(output)) => Ok(output),
             Ok(Err(e)) => Err(format!("读取输出失败: {e}")),
             Err(_) => Err("等待子进程异常".to_string()),
-        }
-    }
-
-    /// Gemini probe via Cloud Code
-    fn probe_gemini(&self, upstream: &UpstreamEndpoint, _raw_model: &str) -> ProbeOutcome {
-        let start = Instant::now();
-        let project = upstream
-            .project
-            .as_deref()
-            .unwrap_or("cloudcode-pa-user-project");
-
-        let gen_request = json!({
-            "contents": [{
-                "role": "user",
-                "parts": [{"text": "ping"}]
-            }]
-        });
-
-        let payload = GatewayServer::cloud_code_generate_payload(
-            project,
-            &upstream.target_model,
-            gen_request,
-            &format!("probe-{}", Self::now_epoch_secs()),
-        );
-
-        let mut cmd = Command::new("curl");
-        cmd.arg("-sS")
-            .arg("--fail-with-body")
-            .arg("--connect-timeout")
-            .arg("5")
-            .arg("--max-time")
-            .arg(PROBE_TIMEOUT_SECS.to_string())
-            .arg("--data-binary")
-            .arg(payload.to_string())
-            .arg("-X")
-            .arg("POST")
-            .arg(&upstream.url)
-            .arg("-H")
-            .arg(format!("Authorization: {}", upstream.auth_header))
-            .arg("-H")
-            .arg("Content-Type: application/json")
-            .arg("-H")
-            .arg("User-Agent: antigravity")
-            .arg("-H")
-            .arg(r#"Client-Metadata: {"ideType":"ANTIGRAVITY"}"#);
-
-        for (name, value) in &upstream.extra_headers {
-            cmd.arg("-H").arg(format!("{name}: {value}"));
-        }
-
-        let payload_bytes = payload.to_string().into_bytes();
-        let output = match self.run_interruptible_curl(cmd, PROBE_TIMEOUT_SECS, Some(&payload_bytes)) {
-            Ok(o) => o,
-            Err(e) => {
-                let latency_ms = start.elapsed().as_millis() as u64;
-                return ProbeOutcome::Transient {
-                    reason: format!("网络连接或请求失败: {e}"),
-                    latency_ms,
-                };
-            }
-        };
-
-        let latency_ms = start.elapsed().as_millis() as u64;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            return Self::classify_gemini_http_error(&stderr, &stdout, latency_ms);
-        }
-
-        let stdout_str = String::from_utf8_lossy(&output.stdout);
-        let Ok(body) = serde_json::from_str::<Value>(&stdout_str) else {
-            return ProbeOutcome::Transient {
-                reason: "上游返回非 JSON 格式响应".into(),
-                latency_ms,
-            };
-        };
-
-        // Check for error payload
-        if let Some(err) = body.get("error") {
-            let msg = err
-                .get("message")
-                .and_then(|m| m.as_str())
-                .unwrap_or("未知上游错误");
-            return Self::classify_gemini_error_message(msg, latency_ms);
-        }
-
-        // Extract text or tool calls
-        let parts = body
-            .pointer("/response/candidates/0/content/parts")
-            .or_else(|| body.pointer("/candidates/0/content/parts"))
-            .and_then(|v| v.as_array());
-
-        if let Some(parts_arr) = parts {
-            let mut has_answer_text = false;
-            let mut has_thought_text = false;
-            let mut has_tool_call = false;
-
-            for part in parts_arr {
-                if part.get("functionCall").is_some() {
-                    has_tool_call = true;
-                }
-                if part.get("thoughtSignature").is_some() {
-                    has_thought_text = true;
-                }
-                if let Some(txt) = part.get("text").and_then(|t| t.as_str()) {
-                    if !txt.trim().is_empty() {
-                        if part.get("thought").and_then(|t| t.as_bool()).unwrap_or(false) {
-                            has_thought_text = true;
-                        } else {
-                            has_answer_text = true;
-                        }
-                    }
-                }
-            }
-
-            if has_answer_text || has_tool_call || has_thought_text {
-                return ProbeOutcome::Available { latency_ms };
-            }
-        }
-
-        // Extract finishReason and promptFeedback for diagnosis
-        let finish_reason = body
-            .pointer("/response/candidates/0/finishReason")
-            .or_else(|| body.pointer("/candidates/0/finishReason"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("UNKNOWN");
-
-        let snippet: String = stdout_str.chars().take(200).collect();
-        ProbeOutcome::Transient {
-            reason: format!("上游未返回内容 (finishReason: {finish_reason}; 片段: {snippet})"),
-            latency_ms,
         }
     }
 
@@ -1566,76 +1430,6 @@ impl ModelHealthEngine {
     // -----------------------------------------------------------------------
     // Error Classification Classifiers
     // -----------------------------------------------------------------------
-
-    pub fn classify_gemini_http_error(stderr: &str, stdout: &str, latency_ms: u64) -> ProbeOutcome {
-        if let Ok(body) = serde_json::from_str::<Value>(stdout) {
-            if let Some(err) = body.get("error") {
-                let msg = err
-                    .get("message")
-                    .and_then(|m| m.as_str())
-                    .unwrap_or("");
-                if !msg.is_empty() {
-                    return Self::classify_gemini_error_message(msg, latency_ms);
-                }
-            }
-        }
-
-        if stderr.contains("returned error: 404") {
-            ProbeOutcome::HardFail {
-                reason: "HTTP 404: 模型不存在或未开放".into(),
-                latency_ms,
-            }
-        } else if stderr.contains("returned error: 400") {
-            ProbeOutcome::HardFail {
-                reason: "HTTP 400: 请求格式或模型参数不被支持".into(),
-                latency_ms,
-            }
-        } else if stderr.contains("returned error: 429") {
-            ProbeOutcome::Transient {
-                reason: "HTTP 429: 配额或速率受限".into(),
-                latency_ms,
-            }
-        } else if stderr.contains("returned error: 503") {
-            ProbeOutcome::Transient {
-                reason: "HTTP 503: 上游服务过载，建议稍后重试".into(),
-                latency_ms,
-            }
-        } else if stderr.contains("timed out") || stderr.contains("Connection timeout") {
-            ProbeOutcome::Transient {
-                reason: "连接超时，网络波动".into(),
-                latency_ms,
-            }
-        } else {
-            let msg = stderr.trim();
-            ProbeOutcome::Transient {
-                reason: format!("上游 HTTP 错误: {msg}"),
-                latency_ms,
-            }
-        }
-    }
-
-    pub fn classify_gemini_error_message(msg: &str, latency_ms: u64) -> ProbeOutcome {
-        let lower = msg.to_lowercase();
-        let hard_keywords = [
-            "not found",
-            "unsupported",
-            "does not exist",
-            "invalid model",
-            "is disabled",
-            "not supported",
-        ];
-        if hard_keywords.iter().any(|k| lower.contains(k)) {
-            ProbeOutcome::HardFail {
-                reason: format!("模型不可用: {msg}"),
-                latency_ms,
-            }
-        } else {
-            ProbeOutcome::Transient {
-                reason: format!("上游提示: {msg}"),
-                latency_ms,
-            }
-        }
-    }
 
     pub fn classify_generic_http_error(
         stderr: &str,
@@ -1976,8 +1770,6 @@ mod tests {
         assert!(ModelHealthEngine::provider_matches("codex", "openai"));
         assert!(ModelHealthEngine::provider_matches("openai", "codex"));
         assert!(ModelHealthEngine::provider_matches("openai", "openai"));
-        assert!(ModelHealthEngine::provider_matches("gemini", "google"));
-        assert!(ModelHealthEngine::provider_matches("google", "gemini"));
         assert!(ModelHealthEngine::provider_matches("deepseek", "deepseek"));
         assert!(ModelHealthEngine::provider_matches("opencode", "opencode"));
         assert!(!ModelHealthEngine::provider_matches("google", "openai"));

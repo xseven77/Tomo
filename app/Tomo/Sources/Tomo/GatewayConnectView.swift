@@ -1949,7 +1949,7 @@ private struct GatewayAccountModelsDrawer: View {
 
                 if isAddingModel {
                     HStack(spacing: 6) {
-                        TextField("输入模型 ID (例如 gemini-3.7-flash, deepseek-v4-pro...)", text: $customModelInput)
+                        TextField("输入模型 ID (例如 deepseek-v4-pro)", text: $customModelInput)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 10.5, design: .monospaced))
 

@@ -540,7 +540,7 @@ public final class GatewayStore {
             guard gatewaySettings.modelConsolidationEnabled != newValue else { return }
             gatewaySettings.modelConsolidationEnabled = newValue
             if newValue {
-                gatewaySettings.consolidatedProviders = ["openai", "google", "deepseek", "opencode"]
+                gatewaySettings.consolidatedProviders = ["openai", "deepseek", "opencode"]
             } else {
                 gatewaySettings.consolidatedProviders = []
             }
@@ -1048,7 +1048,10 @@ public final class GatewayStore {
 
     private func loadCustomModels() {
         if let saved = UserDefaults.standard.dictionary(forKey: "gateway.customModels") as? [String: [String]] {
-            self.customModelsByGroup = saved
+            self.customModelsByGroup = saved.filter { !$0.key.hasPrefix("google_gemini") }
+            if customModelsByGroup != saved {
+                persistCustomModels()
+            }
         }
     }
 
@@ -1648,7 +1651,6 @@ public final class GatewayStore {
         )
         if let store = multiAgentSettingsStore {
             let needsRefresh: Bool = {
-                for conn in store.geminiConnections where conn.isEnabled && conn.availableModelIDs.isEmpty { return true }
                 for conn in store.deepSeekConnections where conn.isEnabled && conn.availableModelIDs.isEmpty { return true }
                 for conn in store.openCodeConnections where conn.isEnabled && conn.availableModelIDs.isEmpty { return true }
                 for conn in store.codexAccounts where conn.isEnabled && conn.availableModelIDs.isEmpty { return true }
@@ -2908,7 +2910,7 @@ public final class GatewayStore {
 
     /// Sources servable slugs for a Codex account.
     /// Uses authoritative OpenAI account discovery (`availableModelIDs`) from the OpenAI/ChatGPT API,
-    /// exactly matching how Google Gemini, OpenCode, and DeepSeek operate.
+    /// exactly matching how OpenCode and DeepSeek operate.
     /// Falls back to on-disk models_cache.json only if availableModelIDs is empty.
     static func codexServableSlugs(from connection: CodexAccountConnection, runtimesRoot: URL? = nil) -> [String] {
         if !connection.availableModelIDs.isEmpty {
@@ -2947,25 +2949,6 @@ public final class GatewayStore {
             if !slugs.contains(slug) { slugs.append(slug) }
         }
         return slugs
-    }
-
-    public static func normalizeGeminiModelID(_ raw: String) -> String {
-        var s = raw
-        if s.hasPrefix("models/") {
-            s = String(s.dropFirst("models/".count))
-        }
-        if s.hasPrefix("MODEL_GOOGLE_") {
-            s = String(s.dropFirst("MODEL_GOOGLE_".count))
-                .lowercased()
-                .replacingOccurrences(of: "_", with: "-")
-        } else if s.hasPrefix("MODEL_OPENAI_") {
-            s = String(s.dropFirst("MODEL_OPENAI_".count))
-                .lowercased()
-                .replacingOccurrences(of: "_", with: "-")
-        } else if s.hasPrefix("MODEL_PLACEHOLDER_") {
-            return "" // skip internal placeholders
-        }
-        return s
     }
 
     nonisolated public static func connectionShortID(id: ConnectionID) -> String {
@@ -3123,7 +3106,6 @@ public final class GatewayStore {
     }
 
     nonisolated public static func providerName(for sectionID: String) -> String {
-        if sectionID.hasPrefix("google") || sectionID.hasPrefix("gemini") { return "Google" }
         if sectionID.hasPrefix("deepseek") { return "DeepSeek" }
         if sectionID.hasPrefix("opencode") { return "OpenCode" }
         return "OpenAI"
@@ -3132,7 +3114,6 @@ public final class GatewayStore {
     nonisolated private static func hermesProviderName(for groupID: String) -> String {
         // Hermes uses the configured model ID as its visible picker label.
         // Keep the provider component compact without losing its meaning.
-        if groupID.hasPrefix("google") { return "Google" }
         if groupID.hasPrefix("deepseek") { return "DeepSeek" }
         if groupID.hasPrefix("opencode") { return "OpenCode" }
         return "OpenAI"
@@ -3147,83 +3128,6 @@ public final class GatewayStore {
         let portStr = String(supervisor.port)
         let token = supervisor.localToken
         let registry = registryStorage.load()
-
-        // Every exported list begins empty. The account-scoped official
-        // discovery catalog below is authoritative; stale built-in names must
-        // never appear as selectable models.
-        var geminiModelList: [GatewayExportedModel] = [] /*
-            GatewayExportedModel(
-                id: "gemini-3.7-flash",
-                modelName: "gemini-3.7-flash",
-                sourceBadge: "Google 官方",
-                sourceBadgeColor: NSColor.systemPurple,
-                capability: "下一代极速 · 超低延迟 · 强多模态",
-                description: "Google 最新旗舰 Gemini 3.7 Flash 极速推理响应模型"
-            ),
-            GatewayExportedModel(
-                id: "gemini-3.6-flash",
-                modelName: "gemini-3.6-flash",
-                sourceBadge: "Google 官方",
-                sourceBadgeColor: NSColor.systemPurple,
-                capability: "主力通用 · 极速补全 · 稳定",
-                description: "Google 现役主力 Gemini 3.6 Flash 模型，极高稳定性与响应速度"
-            ),
-            GatewayExportedModel(
-                id: "gemini-3.1-pro-preview",
-                modelName: "gemini-3.1-pro-preview",
-                sourceBadge: "Google 官方",
-                sourceBadgeColor: NSColor.systemPurple,
-                capability: "顶级编程 · 强推理 · 深度思考",
-                description: "Google 现役高阶推理旗舰 Gemini 3.1 Pro 模型"
-            ),
-            GatewayExportedModel(
-                id: "gemini-flash-latest",
-                modelName: "gemini-flash-latest",
-                sourceBadge: "Google 官方",
-                sourceBadgeColor: NSColor.systemPurple,
-                capability: "始终最新 Flash · 自动追踪",
-                description: "始终自动追踪 Google 官方最新发布的 Flash 模型"
-            ),
-            GatewayExportedModel(
-                id: "gemini-pro-latest",
-                modelName: "gemini-pro-latest",
-                sourceBadge: "Google 官方",
-                sourceBadgeColor: NSColor.systemPurple,
-                capability: "始终最新 Pro · 自动追踪",
-                description: "始终自动追踪 Google 官方最新发布的 Pro 旗舰模型"
-            )
-        ] */
-        // 动态附加上游实际发现的模型
-        for conn in registry.geminiConnections {
-            for rawMid in conn.availableModelIDs {
-                let mid = Self.normalizeGeminiModelID(rawMid)
-                guard !mid.isEmpty, !geminiModelList.contains(where: { $0.modelName == mid }) else { continue }
-                geminiModelList.append(
-                    GatewayExportedModel(
-                        id: mid,
-                        modelName: mid,
-                        sourceBadge: "上游发现",
-                        sourceBadgeColor: NSColor.systemPurple,
-                        capability: "动态发现 · 原生支持",
-                        description: "来自 Google 账号实测可访问模型"
-                    )
-                )
-            }
-        }
-        let customGemini = customModelsByGroup.filter { $0.key.hasPrefix("google_gemini") }.values.flatMap { $0 }
-        for custom in customGemini where !geminiModelList.contains(where: { $0.modelName == custom }) {
-            geminiModelList.append(
-                GatewayExportedModel(
-                    id: custom,
-                    modelName: custom,
-                    sourceBadge: "透传模型",
-                    sourceBadgeColor: NSColor.systemPurple,
-                    capability: "自定义透传 · 即刻生效",
-                    description: "用户自定义透传请求模型",
-                    isCustom: true
-                )
-            )
-        }
 
         // 2. DeepSeek 官方账号模型列表（仅来自官方 /models 接口，本地不预置任何型号）
         var deepseekModelList: [GatewayExportedModel] = []
@@ -3347,109 +3251,6 @@ public final class GatewayStore {
         }
 
         var groups: [GatewayAccountModelGroup] = []
-
-        // 1. Google Gemini 授权 (按友好账号名称分组)
-        if registry.geminiConnections.isEmpty {
-            groups.append(
-                GatewayAccountModelGroup(
-                    id: "google_gemini",
-                    accountName: "Google Gemini",
-                    providerTitle: "Google Gemini · 授权会话",
-                    iconName: "sparkles",
-                    authStatus: "未配置 · 需登录 Google 账号",
-                    isConnected: false,
-                    isProxyEnabled: false,
-                    hasProxyCredential: false,
-                    badgeText: "未连接",
-                    badgeColor: NSColor.systemGray,
-                    quickConnectTip: "登录 Google OAuth 账号后，网关会按账号实际发现的模型列表导出；不会使用 Google AI Studio API Key。",
-                    recommendedModels: [],
-                    sampleConfigSnippet: """
-                    Base URL: http://127.0.0.1:\(portStr)/v1
-                    API Key:  \(token)
-                    Model:    登录后自动同步
-                    """,
-                    models: geminiModelList.filter(\.isCustom)
-                )
-            )
-        } else {
-            for conn in registry.geminiConnections {
-                // OAuth discovery is authoritative per account. Do not mix in
-                // a provider-wide static catalog: it can advertise models the
-                // authenticated account is not entitled to use.
-                var connModels: [GatewayExportedModel] = []
-                let friendlyName = Self.friendlyAccountName(displayName: conn.displayName, email: conn.email, fallbackLabel: conn.label)
-                let shortID = Self.connectionShortID(id: conn.id)
-                let slug = "\(Self.accountSlug(name: friendlyName))-google-\(shortID)"
-                let accountDisplay = "\(friendlyName) (Google · \(shortID))"
-
-                for rawMid in conn.availableModelIDs {
-                    // Keep the catalog's original ID in the route key. The
-                    // friendly label is built separately for Agent pickers.
-                    let mid = rawMid.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !mid.isEmpty else { continue }
-                    let scopedId = "Google · \(mid) (\(slug))"
-                    if !connModels.contains(where: { $0.modelName == scopedId }) {
-                        connModels.append(
-                            GatewayExportedModel(
-                                id: scopedId,
-                                modelName: scopedId,
-                                sourceBadge: "专属账号",
-                                sourceBadgeColor: NSColor.systemPurple,
-                                capability: "定向路由至 \(friendlyName)",
-                                description: "定向通过账号 [\(friendlyName)] 请求 \(mid)"
-                            )
-                        )
-                    }
-                }
-                for custom in customModelsByGroup["google_gemini_\(conn.id.rawValue)"] ?? [] {
-                    let scopedID = "Google · \(custom) (\(slug))"
-                    guard !connModels.contains(where: { $0.modelName == scopedID }) else { continue }
-                    connModels.append(
-                        GatewayExportedModel(
-                            id: scopedID,
-                            modelName: scopedID,
-                            sourceBadge: "自定义透传",
-                            sourceBadgeColor: NSColor.systemPurple,
-                            capability: "由 OAuth 账号 \(friendlyName) 定向路由",
-                            description: "用户添加的 Gemini OAuth 模型：\(custom)",
-                            isCustom: true
-                        )
-                    )
-                }
-                let isProxyAllowed = conn.authenticationState == .connected
-                let isProxyEnabled = conn.isEnabled && isProxyAllowed
-                let authDesc = !isProxyAllowed ? "OAuth 未就绪 · 不参与路由" : (isProxyEnabled ? (connModels.isEmpty ? "Google OAuth 已授权 · 等待模型同步" : "Google OAuth 已授权 · 代理已开启") : "代理已关闭 · 不参与路由")
-                let badgeDesc = !isProxyAllowed ? "OAuth 未就绪" : (isProxyEnabled ? (connModels.isEmpty ? "等待模型同步" : "OAuth 已授权") : "代理已关闭")
-                let badgeClr = !isProxyAllowed ? NSColor.systemOrange : (isProxyEnabled ? (connModels.isEmpty ? NSColor.systemOrange : NSColor.systemPurple) : NSColor.systemGray)
-
-                groups.append(
-                    GatewayAccountModelGroup(
-                        id: "google_gemini_\(conn.id.rawValue)",
-                        connectionID: conn.id,
-                        accountName: accountDisplay,
-                        email: conn.email,
-                        providerTitle: "Google Gemini · \(friendlyName)",
-                        iconName: "sparkles",
-                        authStatus: authDesc,
-                        isConnected: true,
-                        isProxyEnabled: isProxyEnabled,
-                        hasProxyCredential: isProxyAllowed,
-                        isProxyAllowed: isProxyAllowed,
-                        badgeText: badgeDesc,
-                        badgeColor: badgeClr,
-                        quickConnectTip: isProxyAllowed ? "使用专属模型名可精确定向由 [\(friendlyName)] 的 Google OAuth 账号出流。" : "该账号的 Google OAuth 尚未就绪，请重新登录后开启代理。",
-                        recommendedModels: connModels.prefix(4).map(\.modelName),
-                        sampleConfigSnippet: """
-                        Base URL: http://127.0.0.1:\(portStr)/v1
-                        API Key:  \(token)
-                        Model:    \(connModels.first?.modelName ?? "等待 OAuth 模型同步")
-                        """,
-                        models: connModels
-                    )
-                )
-            }
-        }
 
         // 2. DeepSeek 官方账号
         if registry.deepSeekConnections.isEmpty {
@@ -3724,21 +3525,6 @@ public final class GatewayStore {
             )
         }
 
-        let googleGroups = allGroups.filter { $0.id.hasPrefix("google") }
-        if !googleGroups.isEmpty {
-            let activeCount = googleGroups.filter { $0.isProxyEnabled }.count
-            let modelCount = googleGroups.filter { $0.isProxyEnabled }.flatMap { $0.models }.count
-            sections.append(
-                GatewayProviderSection(
-                    id: "google",
-                    providerTitle: "Google Gemini",
-                    subtitle: "\(activeCount) 个账号已启用代理 · 共 \(modelCount) 款可用模型",
-                    iconName: "sparkles",
-                    accountGroups: googleGroups
-                )
-            )
-        }
-
         let deepseekGroups = allGroups.filter { $0.id.hasPrefix("deepseek") }
         if !deepseekGroups.isEmpty {
             let activeCount = deepseekGroups.filter { $0.isProxyEnabled }.count
@@ -3780,7 +3566,6 @@ public final class GatewayStore {
         for group in activeGroups {
             let provider = Self.hermesProviderName(for: group.id)
             let pid: String = {
-                if group.id.hasPrefix("google") { return "google" }
                 if group.id.hasPrefix("deepseek") { return "deepseek" }
                 if group.id.hasPrefix("opencode") { return "opencode" }
                 return "openai"
@@ -3813,7 +3598,6 @@ public final class GatewayStore {
         guard let section = providerSections.first(where: { $0.id == sectionID }) else { return [] }
         let provider = Self.providerName(for: sectionID)
         let pid: String = {
-            if sectionID.hasPrefix("google") { return "google" }
             if sectionID.hasPrefix("deepseek") { return "deepseek" }
             if sectionID.hasPrefix("opencode") { return "opencode" }
             return "openai"
@@ -3918,7 +3702,6 @@ public final class GatewayStore {
         for group in activeGroups {
             let provider = Self.hermesProviderName(for: group.id)
             let pid: String = {
-                if group.id.hasPrefix("google") { return "google" }
                 if group.id.hasPrefix("deepseek") { return "deepseek" }
                 if group.id.hasPrefix("opencode") { return "opencode" }
                 return "openai"
@@ -3964,7 +3747,6 @@ public final class GatewayStore {
         for group in activeGroups {
             let provider = Self.hermesProviderName(for: group.id)
             let pid: String = {
-                if group.id.hasPrefix("google") { return "google" }
                 if group.id.hasPrefix("deepseek") { return "deepseek" }
                 if group.id.hasPrefix("opencode") { return "opencode" }
                 return "openai"
@@ -4283,7 +4065,6 @@ public final class GatewayStore {
         let isRunning = supervisor.isRunning
         let hasToken = !supervisor.localToken.isEmpty
         let groups = accountModelGroups
-        let geminiReady = groups.contains { $0.id.hasPrefix("google") && $0.isProxyEnabled }
         let deepSeekReady = groups.contains { $0.id.hasPrefix("deepseek") && $0.isProxyEnabled }
         let openCodeReady = groups.contains { $0.id.hasPrefix("opencode") && $0.isProxyEnabled }
         let codexReady = groups.contains { $0.id.hasPrefix("codex") && $0.isProxyEnabled }
@@ -4297,15 +4078,6 @@ public final class GatewayStore {
                 detail: isRunning
                     ? "已绑定 127.0.0.1 端口 \(supervisor.port)，Local Bearer Token 防护生效。"
                     : "网关未在后台运行。"
-            ),
-            GatewayDoctorCheck(
-                id: "bridge_gemini",
-                title: "Google Gemini 桥接资格",
-                status: geminiReady ? "READY" : "BLOCKED",
-                isSuccess: geminiReady,
-                detail: geminiReady
-                    ? "仅导出已启用、OAuth 有效且有已发现模型的账号。"
-                    : "没有通过 OAuth 检查的 Gemini 账号，已阻止导出。"
             ),
             GatewayDoctorCheck(
                 id: "bridge_deepseek",
@@ -4326,8 +4098,8 @@ public final class GatewayStore {
             GatewayDoctorCheck(
                 id: "protocols",
                 title: "多协议适配与模型路由就绪",
-                status: (openCodeReady || geminiReady || codexReady) ? "READY" : "BLOCKED",
-                isSuccess: openCodeReady || geminiReady || codexReady,
+                status: (openCodeReady || deepSeekReady || codexReady) ? "READY" : "BLOCKED",
+                isSuccess: openCodeReady || deepSeekReady || codexReady,
                 detail: "OpenAI Chat、ChatGPT Responses 与 Anthropic Messages 均执行严格的供应商与账号定向路由；没有健康模型时拒绝请求。"
             ),
         ]

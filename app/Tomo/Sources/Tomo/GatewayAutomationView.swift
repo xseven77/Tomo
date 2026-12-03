@@ -725,7 +725,6 @@ public struct AutomationTaskEditorSheet: View {
 
     private let availableProviders = [
         ("openai", "OpenAI / ChatGPT", "apple.terminal"),
-        ("google", "Google Gemini", "sparkles"),
         ("deepseek", "DeepSeek 官方", "bolt.horizontal.circle"),
         ("opencode", "OpenCode 聚合平台", "network"),
     ]

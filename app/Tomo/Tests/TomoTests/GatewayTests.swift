@@ -292,10 +292,11 @@ final class GatewayTests: XCTestCase {
         // A shared store may already contain requests from another test's poll.
         let store = makeIsolatedGatewayStore()
         XCTAssertEqual(store.telemetryItems.count, 7)
-        XCTAssertEqual(store.doctorChecks.count, 5)
+        XCTAssertEqual(store.doctorChecks.count, 4)
         XCTAssertTrue(store.doctorChecks.contains { $0.id == "sec" && $0.isSuccess })
         XCTAssertTrue(store.doctorChecks.contains { !$0.isSuccess })
-        XCTAssertGreaterThanOrEqual(store.accountModelGroups.count, 4)
+        XCTAssertGreaterThanOrEqual(store.accountModelGroups.count, 3)
+        XCTAssertFalse(store.accountModelGroups.contains { $0.id.hasPrefix("google") })
         // Set health response to nil or available in test to ensure model exportable test isn't filtered by stale live health file
         store.modelHealthResponse = nil
         XCTAssertEqual(store.openAIBaseURL, "http://127.0.0.1:58349/v1")
@@ -310,14 +311,14 @@ final class GatewayTests: XCTestCase {
 
         // Custom entries are explicitly user-added and are exported alongside
         // the account's discovered model catalog.
-        let geminiGroupId = store.accountModelGroups.first { $0.id.hasPrefix("google_gemini") }?.id ?? "google_gemini"
-        store.addCustomModel("custom-gemini-test", toGroupId: geminiGroupId)
-        let geminiGroup = store.accountModelGroups.first { $0.id == geminiGroupId }
-        XCTAssertTrue(geminiGroup?.models.contains(where: { $0.modelName.contains("custom-gemini-test") }) ?? false)
+        let deepSeekGroupID = store.accountModelGroups.first { $0.id.hasPrefix("deepseek_pool") }?.id ?? "deepseek_pool"
+        store.addCustomModel("custom-deepseek-test", toGroupId: deepSeekGroupID)
+        let deepSeekGroup = store.accountModelGroups.first { $0.id == deepSeekGroupID }
+        XCTAssertTrue(deepSeekGroup?.models.contains(where: { $0.modelName.contains("custom-deepseek-test") }) ?? false)
 
-        store.removeCustomModel("custom-gemini-test", fromGroupId: geminiGroupId)
-        let geminiGroupAfter = store.accountModelGroups.first { $0.id == geminiGroupId }
-        XCTAssertFalse(geminiGroupAfter?.models.contains(where: { $0.modelName.contains("custom-gemini-test") }) ?? true)
+        store.removeCustomModel("custom-deepseek-test", fromGroupId: deepSeekGroupID)
+        let deepSeekGroupAfter = store.accountModelGroups.first { $0.id == deepSeekGroupID }
+        XCTAssertFalse(deepSeekGroupAfter?.models.contains(where: { $0.modelName.contains("custom-deepseek-test") }) ?? true)
 
         // Test Tab Switching
         store.selectedTab = .connect
@@ -422,7 +423,7 @@ final class GatewayTests: XCTestCase {
         XCTAssertEqual(defaultSettings.cooldownSeconds, 300)
         XCTAssertEqual(defaultSettings.maxFailoverRetries, 2)
         XCTAssertFalse(defaultSettings.allowLanAccess)
-        XCTAssertEqual(defaultSettings.routingMode(for: "google"), .smooth)
+        XCTAssertEqual(defaultSettings.routingMode(for: "deepseek"), .smooth)
 
         // Save customized settings
         var custom = GatewaySettings(
@@ -434,9 +435,11 @@ final class GatewayTests: XCTestCase {
             healthCheckInterval: HealthCheckInterval.midnight.rawValue,
             allowLanAccess: true
         )
-        custom.setRoutingMode(for: "google", mode: ProviderRoutingMode.smooth)
         custom.setRoutingMode(for: "openai", mode: ProviderRoutingMode.pinnedAccount, pinnedAccountId: "pinned-uuid-1")
-        try storage.save(custom)
+        var legacy = custom
+        legacy.providerRoutingModes["google"] = ProviderRoutingMode.pinnedAccount.rawValue
+        legacy.providerPinnedAccounts["gemini"] = "legacy-id"
+        try storage.save(legacy)
 
         // Verify file permissions 0600
         let attrs = try FileManager.default.attributesOfItem(atPath: settingsURL.path)
@@ -449,7 +452,8 @@ final class GatewayTests: XCTestCase {
         XCTAssertTrue(loaded.autoCheckOnStartupWithHistory)
         XCTAssertEqual(loaded.healthCheckInterval, HealthCheckInterval.midnight.rawValue)
         XCTAssertTrue(loaded.allowLanAccess)
-        XCTAssertEqual(loaded.routingMode(for: "google"), ProviderRoutingMode.smooth)
+        XCTAssertNil(loaded.providerRoutingModes["google"])
+        XCTAssertNil(loaded.providerPinnedAccounts["gemini"])
         XCTAssertEqual(loaded.routingMode(for: "openai"), ProviderRoutingMode.pinnedAccount)
         XCTAssertEqual(loaded.pinnedAccountId(for: "openai"), "pinned-uuid-1")
         XCTAssertNil(loaded.pinnedAccountId(for: "google"))
@@ -590,8 +594,8 @@ final class GatewayTests: XCTestCase {
             "OpenCode"
         )
         XCTAssertEqual(
-            GatewayStore.providerName(for: "google"),
-            "Google"
+            GatewayStore.providerName(for: "deepseek"),
+            "DeepSeek"
         )
     }
 
@@ -625,41 +629,19 @@ final class GatewayTests: XCTestCase {
         XCTAssertTrue(storeReloaded.isProviderConsolidated("openai"))
         XCTAssertFalse(storeReloaded.isProviderConsolidated("google"))
 
-        // Enable Google as well
-        store.setProviderConsolidated("google", enabled: true)
-        XCTAssertTrue(store.isProviderConsolidated("google"))
-        XCTAssertTrue(store.isProviderConsolidated("gemini"))
+        // Enable DeepSeek as well
+        store.setProviderConsolidated("deepseek", enabled: true)
+        XCTAssertTrue(store.isProviderConsolidated("deepseek"))
 
         // Disable OpenAI
         store.setProviderConsolidated("openai", enabled: false)
         XCTAssertFalse(store.isProviderConsolidated("openai"))
-        XCTAssertTrue(store.isProviderConsolidated("google"))
+        XCTAssertTrue(store.isProviderConsolidated("deepseek"))
 
-        // Disable Google
-        store.setProviderConsolidated("google", enabled: false)
+        // Disable DeepSeek
+        store.setProviderConsolidated("deepseek", enabled: false)
         XCTAssertFalse(store.isProviderConsolidated("google"))
         XCTAssertFalse(store.isModelConsolidationEnabled)
-    }
-
-    func testGeminiProxyEnabledDoesNotDependOnEmptyModels() throws {
-        let store = makeIsolatedGatewayStore()
-        // Signed in, but model discovery has not returned anything yet.
-        try store.registryStorage.save(ConnectionRegistrySnapshot(geminiConnections: [
-            GeminiAccountConnection(
-                id: ConnectionID(rawValue: UUID()),
-                label: "Gemini",
-                credentialHandle: "gemini-test",
-                authenticationState: .connected,
-                createdAt: Date()
-            ),
-        ]))
-        let googleGroups = store.accountModelGroups.filter { $0.id.hasPrefix("google_gemini_") }
-        XCTAssertEqual(googleGroups.count, 1)
-        for group in googleGroups {
-            XCTAssertTrue(group.models.isEmpty)
-            XCTAssertTrue(group.isProxyAllowed)
-            XCTAssertEqual(group.isProxyEnabled, true)
-        }
     }
 
     func testPlanBModelNamingAndAgentCompatibility() {

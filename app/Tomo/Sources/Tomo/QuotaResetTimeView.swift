@@ -8,7 +8,7 @@ struct QuotaResetTimeView: View {
     let isCouponExpiry: Bool
     @AppStorage private var showsCountdown: Bool
 
-    enum Provider { case chatGPT, gemini, resetCoupon }
+    enum Provider { case chatGPT, resetCoupon }
 
     init(resetsAt: String, provider: Provider = .chatGPT, date: Date? = nil) {
         self.resetsAt = resetsAt
@@ -20,9 +20,6 @@ struct QuotaResetTimeView: View {
         case .chatGPT:
             self.fallbackText = UsageDateFormat.dateAndTime(resetsAt)
             key = "chatGPTQuotaResetShowsCountdown"
-        case .gemini:
-            self.fallbackText = "重置时间待更新"
-            key = "geminiQuotaResetShowsCountdown"
         case .resetCoupon:
             self.fallbackText = "\(resetsAt) 到期"
             key = "resetCouponExpiryShowsCountdown"

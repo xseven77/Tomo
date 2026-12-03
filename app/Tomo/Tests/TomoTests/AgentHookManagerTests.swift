@@ -238,7 +238,7 @@ final class AgentHookManagerTests: XCTestCase {
             XCTAssertFalse(guide.name.isEmpty, "Name should not be empty for \(id)")
             XCTAssertFalse(guide.tagline.isEmpty, "Tagline should not be empty for \(id)")
             XCTAssertFalse(guide.summary.isEmpty, "Summary should not be empty for \(id)")
-            XCTAssertFalse(guide.methods.isEmpty, "Methods should not be empty for \(id)")
+            XCTAssertEqual(guide.methods.isEmpty, id == .antigravity)
         }
     }
 

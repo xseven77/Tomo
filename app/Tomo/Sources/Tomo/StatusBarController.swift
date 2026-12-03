@@ -720,10 +720,6 @@ final class StatusBarController: NSObject {
             let tick = StatusBarProviderTickFactory.openCodeTick(connection)
             ticksByKey[tick.id] = tick
         }
-        for connection in multiAgentSettings.geminiConnections {
-            let tick = StatusBarProviderTickFactory.geminiTick(connection)
-            ticksByKey[tick.id] = tick
-        }
         return multiAgentSettings.orderedConnectionKeys.compactMap { ticksByKey[$0] }
     }
 
@@ -806,7 +802,6 @@ final class StatusBarController: NSObject {
             let connectedLabels = multiAgentSettings.deepSeekConnections.map(\.label)
                 + multiAgentSettings.codexAccounts.map(\.label)
                 + multiAgentSettings.openCodeConnections.map(\.label)
-                + multiAgentSettings.geminiConnections.map(\.label)
             if connectedLabels.isEmpty {
                 hoverPanel.update(
                     title: "尚未连接账号",

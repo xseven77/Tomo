@@ -279,14 +279,6 @@ impl GatewaySettings {
         {
             return true;
         }
-        if (p == "google" || p == "gemini")
-            && self.consolidated_providers.iter().any(|item| {
-                let s = item.trim().to_ascii_lowercase();
-                s == "google" || s == "gemini"
-            })
-        {
-            return true;
-        }
         // Fallback for backwards compatibility
         if self.consolidated_providers.is_empty() && self.model_consolidation_enabled {
             return true;
@@ -297,12 +289,6 @@ impl GatewaySettings {
         let p = provider.trim().to_ascii_lowercase();
         let raw_mode = if let Some(mode) = self.provider_routing_modes.get(&p) {
             mode.as_str()
-        } else if p == "google" || p == "gemini" {
-            self.provider_routing_modes
-                .get("google")
-                .or_else(|| self.provider_routing_modes.get("gemini"))
-                .map(|s| s.as_str())
-                .unwrap_or("smooth")
         } else if p == "openai" || p == "codex" {
             self.provider_routing_modes
                 .get("openai")
@@ -324,16 +310,6 @@ impl GatewaySettings {
         let p = provider.trim().to_ascii_lowercase();
         if let Some(id) = self.provider_pinned_accounts.get(&p).filter(|s| !s.trim().is_empty()) {
             return Some(id.as_str());
-        }
-        if p == "google" || p == "gemini" {
-            if let Some(id) = self
-                .provider_pinned_accounts
-                .get("google")
-                .or_else(|| self.provider_pinned_accounts.get("gemini"))
-                .filter(|s| !s.trim().is_empty())
-            {
-                return Some(id.as_str());
-            }
         }
         if p == "openai" || p == "codex" {
             if let Some(id) = self
@@ -481,13 +457,7 @@ impl GatewaySettings {
         let p = provider.trim().to_ascii_lowercase();
         settings.provider_routing_modes.insert(p.clone(), "smooth".to_string());
         settings.provider_pinned_accounts.remove(&p);
-        if p == "google" {
-            settings.provider_routing_modes.insert("gemini".to_string(), "smooth".to_string());
-            settings.provider_pinned_accounts.remove("gemini");
-        } else if p == "gemini" {
-            settings.provider_routing_modes.insert("google".to_string(), "smooth".to_string());
-            settings.provider_pinned_accounts.remove("google");
-        } else if p == "openai" {
+        if p == "openai" {
             settings.provider_routing_modes.insert("codex".to_string(), "smooth".to_string());
             settings.provider_pinned_accounts.remove("codex");
         } else if p == "codex" {
@@ -501,11 +471,7 @@ impl GatewaySettings {
         let mut settings = Self::load_for_home(home);
         let p = provider.trim().to_ascii_lowercase();
         settings.provider_pinned_accounts.insert(p.clone(), new_pinned_id.to_string());
-        if p == "google" {
-            settings.provider_pinned_accounts.insert("gemini".to_string(), new_pinned_id.to_string());
-        } else if p == "gemini" {
-            settings.provider_pinned_accounts.insert("google".to_string(), new_pinned_id.to_string());
-        } else if p == "openai" {
+        if p == "openai" {
             settings.provider_pinned_accounts.insert("codex".to_string(), new_pinned_id.to_string());
         } else if p == "codex" {
             settings.provider_pinned_accounts.insert("openai".to_string(), new_pinned_id.to_string());
@@ -551,80 +517,6 @@ mod tests {
         // Incomplete chunk
         let inc = b"5\r\nHel";
         assert!(GatewayServer::decode_chunked_body(inc).is_none());
-    }
-
-    #[test]
-    fn gemini_upstream_error_summary_includes_google_error_details() {
-        let summary = GatewayServer::gemini_upstream_error_summary(
-            br#"{
-                "error": {
-                    "code": 400,
-                    "status": "INVALID_ARGUMENT",
-                    "message": "Model is not available for this project",
-                    "details": [
-                        {"reason": "MODEL_NOT_FOUND"},
-                        {"violations": [{"description": "Model access is disabled"}]},
-                        {"retryDelay": "30s"}
-                    ]
-                }
-            }"#,
-        )
-        .unwrap();
-
-        assert!(summary.contains("HTTP 400"));
-        assert!(summary.contains("INVALID_ARGUMENT"));
-        assert!(summary.contains("Model is not available for this project"));
-        assert!(summary.contains("MODEL_NOT_FOUND"));
-        assert!(summary.contains("Model access is disabled"));
-        assert!(summary.contains("30s"));
-    }
-
-    #[test]
-    fn gemini_upstream_error_summary_handles_oauth_style_and_html_errors() {
-        let oauth = GatewayServer::gemini_upstream_error_summary(
-            br#"{"error":"invalid_grant","error_description":"expired"}"#,
-        )
-        .unwrap();
-        assert!(oauth.contains("invalid_grant"));
-        assert!(oauth.contains("expired"));
-
-        let proxy = GatewayServer::gemini_upstream_error_summary(
-            b"<html><title>Bad Request</title><body>Proxy rejected CONNECT</body></html>",
-        )
-        .unwrap();
-        assert!(proxy.contains("Bad Request"));
-        assert!(proxy.contains("Proxy rejected CONNECT"));
-        assert!(!proxy.contains("<html>"));
-    }
-
-    #[test]
-    fn diagnostic_excerpt_normalizes_and_truncates_messages() {
-        assert_eq!(
-            GatewayServer::diagnostic_excerpt(" one\n two\tthree ", 80),
-            "one two three"
-        );
-        assert_eq!(GatewayServer::diagnostic_excerpt("abcdef", 4), "abcd…");
-        assert_eq!(
-            GatewayServer::diagnostic_excerpt(
-                "Authorization: Bearer secret-token access_token=also-secret",
-                200,
-            ),
-            "Authorization: [REDACTED] access_token=[REDACTED]"
-        );
-    }
-
-    #[test]
-    fn gemini_proxy_validation_prefers_remote_dns_for_socks() {
-        assert_eq!(
-            GatewayServer::validated_proxy_url("socks5://127.0.0.1:7892", true).as_deref(),
-            Some("socks5h://127.0.0.1:7892")
-        );
-        assert_eq!(
-            GatewayServer::validated_proxy_url("socks5h://127.0.0.1:7892", true).as_deref(),
-            Some("socks5h://127.0.0.1:7892")
-        );
-        assert!(GatewayServer::validated_proxy_url("http://127.0.0.1:7892", true).is_none());
-        assert!(GatewayServer::validated_proxy_url("--proxy evil", false).is_none());
     }
 
     #[test]
@@ -926,20 +818,6 @@ mod tests {
         let codex_no_usage = serde_json::json!({});
         assert_eq!(GatewayServer::score_codex_account(&codex_no_usage), 100);
 
-        // 2. Google Gemini scoring
-        let gemini_normal = serde_json::json!({
-            "geminiFiveHourRemaining": 0.85,
-            "geminiWeeklyRemaining": 0.90
-        });
-        assert_eq!(GatewayServer::score_gemini_account(&gemini_normal), 85);
-
-        let gemini_cooldown = serde_json::json!({
-            "geminiFiveHourRemaining": 0.85,
-            "geminiWeeklyRemaining": 0.90,
-            "cooldownResetsAt": "2099-01-01T00:00:00Z"
-        });
-        assert_eq!(GatewayServer::score_gemini_account(&gemini_cooldown), 0);
-
         // 3. DeepSeek scoring
         assert_eq!(
             GatewayServer::score_deepseek_account(&serde_json::json!({"balance": {"total": 0.0}})),
@@ -1206,7 +1084,7 @@ mod tests {
     }
 
     #[test]
-    fn model_catalog_exports_enabled_gemini_oauth_accounts() {
+    fn model_catalog_ignores_legacy_google_accounts() {
         let home = temporary_home();
         let support = home.join("Library/Application Support/Tomo");
         fs::create_dir_all(support.join("gemini_oauth")).unwrap();
@@ -1235,16 +1113,7 @@ mod tests {
 
         let payload = GatewayServer::get_dynamic_models_payload_for_home(home.to_str().unwrap());
         let models = payload["data"].as_array().unwrap();
-        assert!(models.iter().any(|model| {
-            model["id"] == "google/gemini-3.6-flash@OAuth-User-google-9c3d876b"
-                && model["provider"] == "Google Gemini"
-                && model["account"] == "OAuth User (Google · 9c3d876b)"
-        }));
-        assert!(models.iter().any(|model| {
-            model["id"] == "google/gemini-catalog-test-tiered@OAuth-User-google-9c3d876b"
-                && model["display_name"] == "Google · Gemini Catalog Test"
-        }));
-
+        assert!(models.is_empty());
         fs::remove_dir_all(home).unwrap();
     }
 
@@ -1391,7 +1260,7 @@ mod tests {
     }
 
     #[test]
-    fn routes_google_cloud_code_3p_models_without_cross_provider_rejection() {
+    fn rejects_legacy_google_routes() {
         let home = temporary_home();
         let support = home.join("Library/Application Support/Tomo");
         fs::create_dir_all(support.join("gemini_oauth")).unwrap();
@@ -1423,52 +1292,17 @@ mod tests {
 
         let home_str = home.to_str().unwrap();
 
-        // 1. Account-first discovery: `claude-opus-4-6-thinking@x-seven`
-        let ep1 = GatewayServer::resolve_upstream_endpoint_for_home(
-            home_str,
-            "claude-opus-4-6-thinking@x-seven",
-        )
-        .unwrap();
-        assert_eq!(ep1.provider_name, "Google Gemini");
-        assert_eq!(ep1.target_model, "claude-opus-4-6-thinking");
-        assert_eq!(ep1.auth_header, "Bearer oauth-test-token");
-        assert_eq!(ep1.project.as_deref(), Some("test-project-123"));
-
-        // 2. Explicit provider prefix: `google/claude-opus-4-6-thinking@x-seven`
-        let ep2 = GatewayServer::resolve_upstream_endpoint_for_home(
-            home_str,
+        for model in [
             "google/claude-opus-4-6-thinking@x-seven",
-        )
-        .unwrap();
-        assert_eq!(ep2.provider_name, "Google Gemini");
-        assert_eq!(ep2.target_model, "claude-opus-4-6-thinking");
-
-        // 3. Provider appended to account slug: `claude-opus-4-6-thinking@x-seven-google`
-        let ep3 = GatewayServer::resolve_upstream_endpoint_for_home(
-            home_str,
+            "gemini/claude-opus-4-6-thinking",
             "claude-opus-4-6-thinking@x-seven-google",
-        )
-        .unwrap();
-        assert_eq!(ep3.provider_name, "Google Gemini");
-        assert_eq!(ep3.target_model, "claude-opus-4-6-thinking");
-
-        // 4. Hermes picker label: `Google·claude-opus-4-6-thinking·x-seven`
-        let ep4 = GatewayServer::resolve_upstream_endpoint_for_home(
-            home_str,
             "Google·claude-opus-4-6-thinking·x-seven",
-        )
-        .unwrap();
-        assert_eq!(ep4.provider_name, "Google Gemini");
-        assert_eq!(ep4.target_model, "claude-opus-4-6-thinking");
-
-        // 5. Composite three-part slug: `claude-sonnet-4-6@x-seven-google-9c3d876b`
-        let ep5 = GatewayServer::resolve_upstream_endpoint_for_home(
-            home_str,
             "claude-sonnet-4-6@x-seven-google-9c3d876b",
-        )
-        .unwrap();
-        assert_eq!(ep5.provider_name, "Google Gemini");
-        assert_eq!(ep5.target_model, "claude-sonnet-4-6");
+        ] {
+            let error = GatewayServer::resolve_upstream_endpoint_for_home(home_str, model)
+                .err().expect("retired route must fail");
+            assert!(error.contains("已移除"), "{model}: {error}");
+        }
 
         fs::remove_dir_all(home).unwrap();
     }
@@ -1746,7 +1580,6 @@ mod tests {
                     url: "https://api.example.com".into(),
                     auth_header: "Bearer token1".into(),
                     extra_headers: Vec::new(),
-                    project: None,
                     target_model: "test-model".into(),
                     provider_name: "OpenAI / ChatGPT".into(),
                     _account_name: "cooling-acc".into(),
@@ -1763,7 +1596,6 @@ mod tests {
                     url: "https://api.example.com".into(),
                     auth_header: "Bearer token2".into(),
                     extra_headers: Vec::new(),
-                    project: None,
                     target_model: "test-model".into(),
                     provider_name: "OpenAI / ChatGPT".into(),
                     _account_name: "healthy-acc".into(),
@@ -1788,7 +1620,6 @@ mod tests {
                     url: "https://api.example.com".into(),
                     auth_header: "Bearer token-a".into(),
                     extra_headers: Vec::new(),
-                    project: None,
                     target_model: "test-model".into(),
                     provider_name: "OpenAI / ChatGPT".into(),
                     _account_name: "acc-a".into(),
@@ -1805,7 +1636,6 @@ mod tests {
                     url: "https://api.example.com".into(),
                     auth_header: "Bearer token-b".into(),
                     extra_headers: Vec::new(),
-                    project: None,
                     target_model: "test-model".into(),
                     provider_name: "OpenAI / ChatGPT".into(),
                     _account_name: "acc-b".into(),
@@ -1830,7 +1660,6 @@ mod tests {
                     url: "https://api.example.com".into(),
                     auth_header: "Bearer token-a".into(),
                     extra_headers: Vec::new(),
-                    project: None,
                     target_model: "test-model".into(),
                     provider_name: "OpenAI / ChatGPT".into(),
                     _account_name: "acc-a".into(),
@@ -1847,7 +1676,6 @@ mod tests {
                     url: "https://api.example.com".into(),
                     auth_header: "Bearer token-b".into(),
                     extra_headers: Vec::new(),
-                    project: None,
                     target_model: "test-model".into(),
                     provider_name: "OpenAI / ChatGPT".into(),
                     _account_name: "acc-b".into(),
@@ -1873,7 +1701,6 @@ mod tests {
                     url: "https://api.example.com".into(),
                     auth_header: "Bearer t1".into(),
                     extra_headers: Vec::new(),
-                    project: None,
                     target_model: "gemini-2.5-pro".into(),
                     provider_name: "Google Gemini".into(),
                     _account_name: "primary-acc".into(),
@@ -1890,7 +1717,6 @@ mod tests {
                     url: "https://api.example.com".into(),
                     auth_header: "Bearer t2".into(),
                     extra_headers: Vec::new(),
-                    project: None,
                     target_model: "gemini-2.5-pro".into(),
                     provider_name: "Google Gemini".into(),
                     _account_name: "secondary-acc".into(),
@@ -2219,14 +2045,6 @@ mod tests {
         assert_eq!(ep_opencode_full.provider_name, "OpenCode 聚合平台");
         assert_eq!(ep_opencode_full._account_name, "work (OpenCode · 1e29e790)");
 
-        // 2. Target Google account explicitly via three-part slug (account + provider + short_id)
-        let ep_google_full = GatewayServer::resolve_upstream_endpoint_for_home(
-            home_str,
-            "claude-3-7-sonnet@work-account-google-9c3d876b",
-        )
-        .unwrap();
-        assert_eq!(ep_google_full.provider_name, "Google Gemini");
-        assert_eq!(ep_google_full._account_name, "Work Account (Google · 9c3d876b)");
 
         // 3. Target OpenCode account by short_id directly
         let ep_opencode_id = GatewayServer::resolve_upstream_endpoint_for_home(
@@ -2236,13 +2054,6 @@ mod tests {
         .unwrap();
         assert_eq!(ep_opencode_id.provider_name, "OpenCode 聚合平台");
 
-        // 4. Target Google account by short_id directly
-        let ep_google_id = GatewayServer::resolve_upstream_endpoint_for_home(
-            home_str,
-            "claude-3-7-sonnet@9c3d876b",
-        )
-        .unwrap();
-        assert_eq!(ep_google_id.provider_name, "Google Gemini");
 
         // 5. Target OpenCode account explicitly via account suffix without ID
         let ep_opencode = GatewayServer::resolve_upstream_endpoint_for_home(
@@ -2254,14 +2065,6 @@ mod tests {
         assert_eq!(ep_opencode.auth_header, "Bearer opencode-work-key");
         assert_eq!(ep_opencode.url, "https://opencode.ai/zen/v1/chat/completions");
 
-        // 6. Target Google account explicitly via account suffix without ID
-        let ep_google = GatewayServer::resolve_upstream_endpoint_for_home(
-            home_str,
-            "claude-3-7-sonnet@work-account-google",
-        )
-        .unwrap();
-        assert_eq!(ep_google.provider_name, "Google Gemini");
-        assert_eq!(ep_google.auth_header, "Bearer google-work-token");
 
         // 7. Target OpenCode via explicit provider prefix
         let ep_opencode_prefix = GatewayServer::resolve_upstream_endpoint_for_home(
@@ -2271,13 +2074,6 @@ mod tests {
         .unwrap();
         assert_eq!(ep_opencode_prefix.provider_name, "OpenCode 聚合平台");
 
-        // 8. Target Google via explicit provider prefix
-        let ep_google_prefix = GatewayServer::resolve_upstream_endpoint_for_home(
-            home_str,
-            "google/claude-3-7-sonnet@work",
-        )
-        .unwrap();
-        assert_eq!(ep_google_prefix.provider_name, "Google Gemini");
 
         // 9. For a model only present in OpenCode (deepseek-v4-pro), bare `@work` routes to OpenCode
         let ep_unique = GatewayServer::resolve_upstream_endpoint_for_home(
@@ -2287,13 +2083,6 @@ mod tests {
         .unwrap();
         assert_eq!(ep_unique.provider_name, "OpenCode 聚合平台");
 
-        // 10. For gemini native model, bare `@work` routes to Google Gemini
-        let ep_gemini_native = GatewayServer::resolve_upstream_endpoint_for_home(
-            home_str,
-            "gemini-2.5-flash@work",
-        )
-        .unwrap();
-        assert_eq!(ep_gemini_native.provider_name, "Google Gemini");
 
         fs::remove_dir_all(home).unwrap();
     }
@@ -2369,297 +2158,6 @@ mod tests {
     }
 
     #[test]
-    fn cloud_code_payload_wraps_native_generation_request() {
-        let native_request = serde_json::json!({
-            "contents": [{"role": "user", "parts": [{"text": "OAuth OK"}]}]
-        });
-        let payload = GatewayServer::cloud_code_generate_payload(
-            "cloud-code-project",
-            "gemini-2.5-flash",
-            native_request.clone(),
-            "tomo-test",
-        );
-
-        assert_eq!(payload["project"], "cloud-code-project");
-        assert_eq!(payload["model"], "gemini-2.5-flash");
-        assert_eq!(payload["request"], native_request);
-        assert_eq!(payload["requestId"], "tomo-test");
-    }
-
-    #[test]
-    fn cloud_code_response_unwraps_generated_text() {
-        let response = serde_json::json!({
-            "response": {
-                "candidates": [{
-                    "content": {"parts": [{"text": "first"}, {"text": "second"}]}
-                }]
-            }
-        });
-
-        assert_eq!(
-            GatewayServer::cloud_code_response_text(&response).as_deref(),
-            Some("first\nsecond")
-        );
-    }
-
-    #[test]
-    fn gemini_usage_metadata_reads_cloud_code_envelope_and_plain_api_shape() {
-        // Cloud Code 包一层 response；usageMetadata 缺 thoughts 时按 0 处理。
-        let cloud_code = serde_json::json!({
-            "response": {
-                "candidates": [{"content": {"parts": [{"text": "hi"}]}}],
-                "usageMetadata": {
-                    "promptTokenCount": 252265,
-                    "candidatesTokenCount": 686,
-                    "cachedContentTokenCount": 240000,
-                    "totalTokenCount": 252951
-                }
-            }
-        });
-        assert_eq!(
-            GatewayServer::gemini_usage_metadata(&cloud_code),
-            Some((252265, 686, Some(240000), 252951))
-        );
-
-        // 普通 Gemini API 平铺形态，thoughtsTokenCount 计入输出。
-        let plain = serde_json::json!({
-            "usageMetadata": {
-                "promptTokenCount": 1200,
-                "candidatesTokenCount": 300,
-                "thoughtsTokenCount": 500,
-                "totalTokenCount": 2000
-            }
-        });
-        assert_eq!(
-            GatewayServer::gemini_usage_metadata(&plain),
-            Some((1200, 800, None, 2000))
-        );
-
-        // 无 usageMetadata 时返回 None，让调用方回退到估算并标注 estimated。
-        assert_eq!(GatewayServer::gemini_usage_metadata(&serde_json::json!({})), None);
-    }
-
-    #[test]
-    fn test_gemini_thinking_budget_mappings() {
-        // 1. OpenAI reasoning_effort mappings
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({"reasoning_effort": "none"})),
-            Some(0)
-        );
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({"reasoning_effort": "disabled"})),
-            Some(0)
-        );
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({"reasoning_effort": "off"})),
-            Some(0)
-        );
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({"reasoning_effort": "low"})),
-            Some(1024)
-        );
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({"reasoning_effort": "medium"})),
-            Some(2048)
-        );
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({"reasoning_effort": "high"})),
-            Some(8192)
-        );
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({"reasoning_effort": 512})),
-            Some(512)
-        );
-
-        // 2. Anthropic thinking object mappings
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({"thinking": {"type": "disabled"}})),
-            Some(0)
-        );
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({"thinking": {"type": "enabled", "budget_tokens": 3072}})),
-            Some(3072)
-        );
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({"thinking": false})),
-            Some(0)
-        );
-
-        // 3. Direct thinking_budget / thinkingBudget
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({"thinking_budget": 1200})),
-            Some(1200)
-        );
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({"thinkingBudget": 2400})),
-            Some(2400)
-        );
-
-        // 4. Nested thinkingConfig
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({
-                "thinkingConfig": {"thinkingBudget": 4096}
-            })),
-            Some(4096)
-        );
-
-        // 5. None when not specified
-        assert_eq!(
-            GatewayServer::gemini_thinking_budget(&serde_json::json!({})),
-            None
-        );
-    }
-
-    #[test]
-    fn cloud_code_tools_round_trip_to_openai_shape() {
-        let request = serde_json::json!({
-            "tools": [{"type":"function", "function": {
-                "name":"read_file", "description":"Read a file",
-                "parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}
-            }}],
-            "tool_choice": "required"
-        });
-        let tools = GatewayServer::openai_tools_to_gemini(&request).unwrap();
-        assert_eq!(tools[0]["functionDeclarations"][0]["name"], "read_file");
-        assert_eq!(
-            GatewayServer::openai_tool_choice_to_gemini(request.get("tool_choice")).unwrap()
-                ["functionCallingConfig"]["mode"],
-            "ANY"
-        );
-
-        let response = serde_json::json!({"response":{"candidates":[{"content":{"parts":[{
-            "functionCall":{"name":"read_file","args":{"path":"README.md"}}
-        }]}}]}});
-        let message = GatewayServer::new("test-token")
-            .cloud_code_response_message(&response)
-            .unwrap();
-        assert_eq!(message["tool_calls"][0]["function"]["name"], "read_file");
-        assert_eq!(
-            message["tool_calls"][0]["function"]["arguments"],
-            "{\"path\":\"README.md\"}"
-        );
-    }
-
-    #[test]
-    fn gemini_tool_schema_strips_cline_json_schema_extensions_recursively() {
-        let request = serde_json::json!({
-            "tools": [{"type":"function", "function": {
-                "name":"edit_file",
-                "parameters": {
-                    "type":"object",
-                    "additionalProperties":false,
-                    "properties": {
-                        "edits": {
-                            "type":"array",
-                            "items": {
-                                "type":"object",
-                                "properties": {
-                                    "line": {
-                                        "anyOf":[
-                                            {"type":"integer","exclusiveMinimum":0,"multipleOf":1},
-                                            {"type":"null"}
-                                        ]
-                                    },
-                                    "mode": {"type":"string","enum":["insert","replace"]}
-                                },
-                                "required":["line"]
-                            }
-                        }
-                    },
-                    "required":["edits"]
-                }
-            }}]
-        });
-
-        let tools = GatewayServer::openai_tools_to_gemini(&request).unwrap();
-        let schema = &tools[0]["functionDeclarations"][0]["parameters"];
-        assert_eq!(schema["type"], "object");
-        assert_eq!(schema["properties"]["edits"]["items"]["required"][0], "line");
-        assert_eq!(
-            schema["properties"]["edits"]["items"]["properties"]["line"]["anyOf"][0]["type"],
-            "integer"
-        );
-        let encoded = serde_json::to_string(schema).unwrap();
-        for unsupported in [
-            "exclusiveMinimum",
-            "multipleOf",
-            "additionalProperties",
-        ] {
-            assert!(!encoded.contains(unsupported), "kept unsupported field {unsupported}");
-        }
-    }
-
-    #[test]
-    fn cloud_code_response_message_extracts_thought_and_indexes_tools() {
-        let response = serde_json::json!({
-            "response": {
-                "candidates": [{
-                    "content": {
-                        "parts": [
-                            {"text": "Let me think about this...", "thought": true},
-                            {"functionCall": {"name": "bash", "args": {"command": "git status"}}},
-                            {"text": "Proceeding with branch checkout."}
-                        ]
-                    }
-                }]
-            }
-        });
-        let message = GatewayServer::new("test-token")
-            .cloud_code_response_message(&response)
-            .unwrap();
-        assert_eq!(
-            message["reasoning_content"],
-            "Let me think about this..."
-        );
-        assert_eq!(
-            message["content"],
-            "Proceeding with branch checkout."
-        );
-        assert_eq!(message["tool_calls"][0]["index"], 0);
-        assert_eq!(message["tool_calls"][0]["function"]["name"], "bash");
-        assert_eq!(
-            message["tool_calls"][0]["function"]["arguments"],
-            "{\"command\":\"git status\"}"
-        );
-    }
-
-    #[test]
-    fn wraps_non_object_tool_results_for_gemini_function_response() {
-        let object = serde_json::json!({"path": "README.md", "found": true});
-        assert_eq!(
-            GatewayServer::gemini_function_response_object(object.clone()),
-            object
-        );
-
-        assert_eq!(
-            GatewayServer::gemini_function_response_object(serde_json::json!([{"name": "a"}])),
-            serde_json::json!({"result": [{"name": "a"}]})
-        );
-        assert_eq!(
-            GatewayServer::gemini_function_response_object(serde_json::json!("done")),
-            serde_json::json!({"result": "done"})
-        );
-    }
-
-    #[test]
-    fn restores_gemini_thought_signature_when_client_rewrites_tool_call_id() {
-        let server = GatewayServer::new("test-token");
-        let response = serde_json::json!({"response":{"candidates":[{"content":{"parts":[{
-            "functionCall":{"name":"bash","args":{"command":"git status"}},
-            "thoughtSignature":"signature-from-gemini"
-        }]}}]}});
-        let message = server.cloud_code_response_message(&response).unwrap();
-        let function = &message["tool_calls"][0]["function"];
-        let args: serde_json::Value =
-            serde_json::from_str(function["arguments"].as_str().unwrap()).unwrap();
-
-        assert_eq!(
-            server.gemini_thought_signature_for_call("rewritten_by_pi", "bash", &args),
-            Some("signature-from-gemini".into())
-        );
-    }
-
-    #[test]
     fn parses_swift_oauth_expiry_dates() {
         assert_eq!(
             GatewayServer::parse_rfc3339_utc("1970-01-01T00:00:00Z"),
@@ -2721,12 +2219,6 @@ mod tests {
             Some("这张图里是什么？")
         );
 
-        // Gemini Cloud Code: an inlineData part beside the text.
-        let gemini = GatewayServer::gemini_inline_data_parts(content);
-        assert_eq!(gemini.len(), 1);
-        assert_eq!(gemini[0]["inlineData"]["mimeType"], "image/png");
-        assert_eq!(gemini[0]["inlineData"]["data"], "QUJD");
-
         // Codex Responses: an input_image part beside the input_text part.
         let codex = GatewayServer::codex_user_content_parts(content);
         assert_eq!(codex.len(), 2);
@@ -2743,7 +2235,6 @@ mod tests {
         let content = Some(&content);
 
         assert_eq!(GatewayServer::message_text(content).as_deref(), Some(""));
-        assert_eq!(GatewayServer::gemini_inline_data_parts(content).len(), 1);
         let codex = GatewayServer::codex_user_content_parts(content);
         assert!(codex.iter().any(|part| part["type"] == "input_image"));
     }
@@ -2756,20 +2247,12 @@ mod tests {
         ]);
         let content = Some(&content);
 
-        // Gemini has no field for an arbitrary remote URL, so it is dropped
-        // rather than mislabelled as text. Codex forwards the URL as-is.
-        assert!(GatewayServer::gemini_inline_data_parts(content).is_empty());
         let codex = GatewayServer::codex_user_content_parts(content);
         assert!(codex.iter().any(|part| part["image_url"] == "https://example.com/a.png"));
     }
 
     #[test]
     fn malformed_attachments_never_panic_or_leak_as_text() {
-        assert_eq!(GatewayServer::parse_inline_data_url("data:image/png,QUJD"), None);
-        assert_eq!(GatewayServer::parse_inline_data_url("data:;base64,QUJD"), None);
-        assert_eq!(GatewayServer::parse_inline_data_url("data:image/png;base64,"), None);
-        assert_eq!(GatewayServer::parse_inline_data_url("not-a-url"), None);
-
         let content = serde_json::json!([
             {"type": "image_url"},
             {"type": "image_url", "image_url": {}},
@@ -2780,9 +2263,6 @@ mod tests {
         // Collection is syntactic: three parts carry no usable URL, while the
         // fourth is a non-empty string that only conversion can judge.
         assert_eq!(GatewayServer::message_image_urls(content).len(), 1);
-        // Conversion is semantic, so the payload-less data URL is refused
-        // rather than inlined as an empty image.
-        assert!(GatewayServer::gemini_inline_data_parts(content).is_empty());
 
         // A plain string message is not multimodal and must stay unaffected.
         let plain = serde_json::json!("just text");
@@ -2982,7 +2462,6 @@ pub struct UpstreamEndpoint {
     pub url: String,
     pub auth_header: String,
     pub extra_headers: Vec<(String, String)>,
-    pub project: Option<String>,
     pub target_model: String,
     pub provider_name: String,
     pub _account_name: String,
@@ -2996,9 +2475,7 @@ pub struct UpstreamEndpoint {
 
 impl UpstreamEndpoint {
     pub fn provider_key(&self) -> &'static str {
-        if self.provider_name.contains("Google") || self.provider_name.contains("Gemini") {
-            "google"
-        } else if self.provider_name.contains("OpenAI") || self.provider_name.contains("Codex") || self.provider_name.contains("ChatGPT") {
+        if self.provider_name.contains("OpenAI") || self.provider_name.contains("Codex") || self.provider_name.contains("ChatGPT") {
             "openai"
         } else if self.provider_name.contains("DeepSeek") {
             "deepseek"
@@ -3069,10 +2546,6 @@ pub struct GatewayServer {
     pub is_running: Arc<AtomicBool>,
     pub recent_requests: Arc<Mutex<VecDeque<GatewayRequestRecord>>>,
     pub telemetry_store: Arc<TelemetryStore>,
-    /// Hermes keeps standard OpenAI tool-call IDs but may discard vendor
-    /// extension fields. Cache Gemini's required thought signatures by ID so
-    /// a subsequent tool result can be replayed correctly.
-    pub gemini_thought_signatures: Arc<Mutex<HashMap<String, String>>>,
     pub model_health: Arc<crate::model_health::ModelHealthEngine>,
 }
 
@@ -3099,7 +2572,6 @@ impl GatewayServer {
                         .expect("in-memory telemetry store failed to open")
                 }),
             ),
-            gemini_thought_signatures: Arc::new(Mutex::new(HashMap::new())),
             model_health: Arc::new(crate::model_health::ModelHealthEngine::new_default()),
         }
     }
@@ -3125,7 +2597,6 @@ impl GatewayServer {
                         .expect("in-memory telemetry store failed to open")
                 }),
             ),
-            gemini_thought_signatures: Arc::new(Mutex::new(HashMap::new())),
             model_health,
         }
     }
@@ -3151,7 +2622,6 @@ impl GatewayServer {
                         .expect("in-memory telemetry store failed to open")
                 }),
             ),
-            gemini_thought_signatures: Arc::new(Mutex::new(HashMap::new())),
             model_health,
         }
     }
@@ -3518,7 +2988,7 @@ impl GatewayServer {
                         "total_output_tokens": out_tok,
                         "total_tool_calls": tools,
                         "recent_requests": reqs,
-                        "providers": ["google", "deepseek", "anthropic", "openai"],
+                        "providers": ["deepseek", "anthropic", "openai"],
                         "model_consolidation_enabled": settings.model_consolidation_enabled,
                         "consolidated_providers": settings.consolidated_providers,
                         "cooling_down_accounts_count": cooling_count,
@@ -4214,43 +3684,6 @@ impl GatewayServer {
                         }
                     }
 
-                    if u.provider_name == "Google Gemini" {
-                        match self.proxy_gemini_oauth(
-                            &agent,
-                            requested_model,
-                            &u,
-                            &raw_req,
-                            &clean_messages,
-                            is_stream,
-                            now_unix,
-                            &time_str,
-                            start_time,
-                            stream,
-                        )? {
-                            ProxyCallResult::Completed => return Ok(true),
-                            ProxyCallResult::RetryableFailover(err_msg) => {
-                                last_upstream_error = Some(format!("{}：{err_msg}", u.provider_name));
-                                let can_retry = (is_consolidated && retry_count < max_retries) || u.routing_mode == "pinned";
-                                if can_retry {
-                                    if u.routing_mode == "pinned" {
-                                        GatewaySettings::persist_fallback_to_smooth(&home, u.provider_key());
-                                    }
-                                    if let Ok(mut state) = AccountDynamicState::global().lock() {
-                                        state.mark_cooldown(
-                                            &u.connection_id,
-                                            std::time::Duration::from_secs(settings.cooldown_seconds),
-                                        );
-                                    }
-                                    exclusions.push(u.connection_id.clone());
-                                    retry_count += 1;
-                                    continue;
-                                }
-                                Self::write_gateway_error(stream, requested_model, is_stream, now_unix, &err_msg)?;
-                                return Ok(true);
-                            }
-                        }
-                    }
-
                     let mut payload = serde_json::json!({
                         "model": u.target_model,
                         "messages": clean_messages,
@@ -4644,1178 +4077,6 @@ impl GatewayServer {
         });
 
         Ok(true)
-    }
-
-    /// Translate OpenAI Chat Completions to Antigravity Cloud Code's OAuth-only
-    /// `GenerateContentRequest` envelope.  This includes function tools: they
-    /// are converted into Gemini `functionDeclarations`, never routed to a
-    /// different provider.
-    fn proxy_gemini_oauth(
-        &self,
-        agent: &str,
-        requested_model: &str,
-        upstream: &UpstreamEndpoint,
-        raw_req: &serde_json::Value,
-        messages: &[serde_json::Value],
-        is_stream: bool,
-        now_unix: u64,
-        time_str: &str,
-        start_time: std::time::Instant,
-        stream: &mut dyn ProxyOutput,
-    ) -> std::io::Result<ProxyCallResult> {
-        let mut system_parts = Vec::new();
-        let mut contents = Vec::new();
-        let mut replayed_gemini_call_ids = std::collections::HashSet::new();
-        let mut skipped_gemini_call_ids = std::collections::HashSet::new();
-        for message in messages {
-            let role = message
-                .get("role")
-                .and_then(|value| value.as_str())
-                .unwrap_or("user");
-            if role == "system" {
-                if let Some(text) = Self::message_text(message.get("content")) {
-                    if !text.trim().is_empty() {
-                        system_parts.push(serde_json::json!({"text": text}));
-                    }
-                }
-                continue;
-            }
-
-            let mut parts = Vec::new();
-            if let Some(text) = Self::message_text(message.get("content")) {
-                if !text.trim().is_empty() {
-                    parts.push(serde_json::json!({"text": text}));
-                }
-            }
-            // An attachment travels as a Gemini `inlineData` part. Only a
-            // `data:` URL can be inlined; a remote URL has no Cloud Code
-            // equivalent here, so it is skipped rather than sent as text.
-            parts.extend(Self::gemini_inline_data_parts(message.get("content")));
-            if role == "assistant" {
-                if let Some(tool_calls) =
-                    message.get("tool_calls").and_then(|value| value.as_array())
-                {
-                    for call in tool_calls {
-                        let Some(function) = call.get("function") else {
-                            continue;
-                        };
-                        let Some(name) = function.get("name").and_then(|value| value.as_str())
-                        else {
-                            continue;
-                        };
-                        let args = function
-                            .get("arguments")
-                            .and_then(|value| value.as_str())
-                            .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
-                            .filter(|value| value.is_object())
-                            .unwrap_or_else(|| serde_json::json!({}));
-                        let native_call = serde_json::json!({"name": name, "args": args});
-                        // Cloud Code returns a thought signature with some
-                        // function calls. Replaying it is required when the
-                        // client submits that call's tool result.
-                        let mut native_part = serde_json::json!({"functionCall": native_call});
-                        let signature = function
-                            .get("thought_signature")
-                            .or_else(|| function.get("thoughtSignature"))
-                            .and_then(|value| value.as_str())
-                            .map(str::to_string)
-                            .or_else(|| {
-                                call.get("id")
-                                    .and_then(|value| value.as_str())
-                                    .and_then(|id| {
-                                        self.gemini_thought_signature_for_call(id, name, &args)
-                                    })
-                            })
-                            .or_else(|| self.gemini_thought_signature_for_call("", name, &args));
-                        if let Some(signature) = signature {
-                            native_part["thoughtSignature"] = serde_json::json!(signature);
-                            if let Some(call_id) = call.get("id").and_then(|value| value.as_str()) {
-                                replayed_gemini_call_ids.insert(call_id.to_string());
-                            }
-                            parts.push(native_part);
-                        } else {
-                            // A conversation created before this Gateway started
-                            // may contain a Gemini tool call whose opaque thought
-                            // signature is no longer recoverable. Never invent a
-                            // signature: replaying that part would make Gemini
-                            // reject the entire request. Skip this obsolete call
-                            // and its paired result instead of leaking an internal
-                            // compatibility marker into the user's conversation.
-                            if let Some(call_id) = call.get("id").and_then(|value| value.as_str()) {
-                                skipped_gemini_call_ids.insert(call_id.to_string());
-                            }
-                        }
-                    }
-                }
-            } else if role == "tool" {
-                let call_id = message
-                    .get("tool_call_id")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("");
-                if skipped_gemini_call_ids.contains(call_id) {
-                    continue;
-                }
-                if !replayed_gemini_call_ids.contains(call_id) {
-                    // A standalone tool result has no replayable signed
-                    // functionCall in this request window. It cannot form a
-                    // valid Gemini turn, so omit it rather than presenting the
-                    // result as user text.
-                    continue;
-                }
-                let Some(name) = Self::openai_tool_name_for_call(messages, call_id) else {
-                    Self::write_gateway_error(
-                        stream,
-                        requested_model,
-                        is_stream,
-                        now_unix,
-                        "Gemini 工具结果缺少对应的工具名称。请求未回退到其他供应商。",
-                    )?;
-                    return Ok(ProxyCallResult::Completed);
-                };
-                let response = Self::message_text(message.get("content"))
-                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-                    .unwrap_or_else(|| serde_json::json!({"result": Self::message_text(message.get("content")).unwrap_or_default()}));
-                let response = Self::gemini_function_response_object(response);
-                parts.push(
-                    serde_json::json!({"functionResponse": {"name": name, "response": response}}),
-                );
-            }
-            if !parts.is_empty() {
-                contents.push(serde_json::json!({
-                    "role": if role == "assistant" { "model" } else { "user" },
-                    "parts": parts
-                }));
-            }
-        }
-        if contents.is_empty() {
-            Self::write_gateway_error(
-                stream,
-                requested_model,
-                is_stream,
-                now_unix,
-                "请求中没有可发送给 Gemini 的文本内容。",
-            )?;
-            return Ok(ProxyCallResult::Completed);
-        }
-
-        let mut generation_request = serde_json::json!({"contents": contents});
-        if !system_parts.is_empty() {
-            generation_request["systemInstruction"] = serde_json::json!({"parts": system_parts});
-        }
-        let mut generation = serde_json::Map::new();
-        if let Some(value) = raw_req.get("temperature") {
-            generation.insert("temperature".into(), value.clone());
-        }
-        if let Some(value) = raw_req.get("top_p") {
-            generation.insert("topP".into(), value.clone());
-        }
-        if let Some(value) = raw_req
-            .get("max_tokens")
-            .or_else(|| raw_req.get("max_completion_tokens"))
-        {
-            generation.insert("maxOutputTokens".into(), value.clone());
-        }
-        if let Some(budget) = Self::gemini_thinking_budget(raw_req) {
-            generation.insert(
-                "thinkingConfig".into(),
-                serde_json::json!({
-                    "thinkingBudget": budget
-                }),
-            );
-        }
-        if !generation.is_empty() {
-            generation_request["generationConfig"] = serde_json::Value::Object(generation);
-        }
-        if let Some(tools) = Self::openai_tools_to_gemini(raw_req) {
-            generation_request["tools"] = tools;
-        }
-        if let Some(tool_config) = Self::openai_tool_choice_to_gemini(raw_req.get("tool_choice")) {
-            generation_request["toolConfig"] = tool_config;
-        }
-
-        let project = upstream
-            .project
-            .as_deref()
-            .filter(|value| !value.trim().is_empty());
-        let Some(project) = project else {
-            Self::write_gateway_error(
-                stream,
-                requested_model,
-                is_stream,
-                now_unix,
-                "Google OAuth 账号缺少 Cloud Code 项目，无法调用 Antigravity。",
-            )?;
-            return Ok(ProxyCallResult::Completed);
-        };
-        let payload = Self::cloud_code_generate_payload(
-            project,
-            &upstream.target_model,
-            generation_request,
-            &format!("tomo-{now_unix}"),
-        );
-
-        let output = match Self::run_gemini_cloud_code_request(upstream, &payload, false) {
-            Ok(output) if output.status.success() => output,
-            Ok(output) => {
-                let configured_route_error = Self::curl_failure_message(&output);
-                match Self::run_gemini_cloud_code_request(upstream, &payload, true) {
-                    Ok(direct_output) if direct_output.status.success() => direct_output,
-                    Ok(direct_output) => {
-                        let message = format!(
-                            "Gemini OAuth 上游请求失败（配置网络：{configured_route_error}；直连：{}）",
-                            Self::curl_failure_message(&direct_output)
-                        );
-                        Self::log_gateway_error(&message);
-                        if upstream.routing_mode == "consolidated" || upstream.routing_mode == "pinned" {
-                            return Ok(ProxyCallResult::RetryableFailover(message));
-                        }
-                        Self::write_gateway_error(
-                            stream,
-                            requested_model,
-                            is_stream,
-                            now_unix,
-                            &message,
-                        )?;
-                        return Ok(ProxyCallResult::Completed);
-                    }
-                    Err(error) => {
-                        let message = format!(
-                            "Gemini OAuth 上游请求失败（配置网络：{configured_route_error}；直连：{error}）"
-                        );
-                        Self::log_gateway_error(&message);
-                        if upstream.routing_mode == "consolidated" || upstream.routing_mode == "pinned" {
-                            return Ok(ProxyCallResult::RetryableFailover(message));
-                        }
-                        Self::write_gateway_error(
-                            stream,
-                            requested_model,
-                            is_stream,
-                            now_unix,
-                            &message,
-                        )?;
-                        return Ok(ProxyCallResult::Completed);
-                    }
-                }
-            }
-            Err(error) => match Self::run_gemini_cloud_code_request(upstream, &payload, true) {
-                Ok(direct_output) if direct_output.status.success() => direct_output,
-                Ok(direct_output) => {
-                    let message = format!(
-                        "Gemini OAuth 上游请求失败（配置网络：{error}；直连：{}）",
-                        Self::curl_failure_message(&direct_output)
-                    );
-                    Self::log_gateway_error(&message);
-                    if upstream.routing_mode == "consolidated" || upstream.routing_mode == "pinned" {
-                        return Ok(ProxyCallResult::RetryableFailover(message));
-                    }
-                    Self::write_gateway_error(
-                        stream,
-                        requested_model,
-                        is_stream,
-                        now_unix,
-                        &message,
-                    )?;
-                    return Ok(ProxyCallResult::Completed);
-                }
-                Err(direct_error) => {
-                    let message = format!(
-                        "Gemini OAuth 上游请求失败（配置网络：{error}；直连：{direct_error}）"
-                    );
-                    Self::log_gateway_error(&message);
-                    if upstream.routing_mode == "consolidated" || upstream.routing_mode == "pinned" {
-                        return Ok(ProxyCallResult::RetryableFailover(message));
-                    }
-                    Self::write_gateway_error(
-                        stream,
-                        requested_model,
-                        is_stream,
-                        now_unix,
-                        &message,
-                    )?;
-                    return Ok(ProxyCallResult::Completed);
-                }
-            },
-        };
-        let body: serde_json::Value = match serde_json::from_slice(&output.stdout) {
-            Ok(body) => body,
-            Err(_) => {
-                let err_msg = "Gemini OAuth 上游返回了无效响应。";
-                if upstream.routing_mode == "consolidated" || upstream.routing_mode == "pinned" {
-                    return Ok(ProxyCallResult::RetryableFailover(err_msg.to_string()));
-                }
-                Self::write_gateway_error(
-                    stream,
-                    requested_model,
-                    is_stream,
-                    now_unix,
-                    err_msg,
-                )?;
-                return Ok(ProxyCallResult::Completed);
-            }
-        };
-        if let Some(message) = body
-            .get("error")
-            .and_then(|error| error.get("message"))
-            .and_then(|value| value.as_str())
-        {
-            let formatted = format!("Gemini OAuth 请求失败：{message}");
-            if upstream.routing_mode == "consolidated" || upstream.routing_mode == "pinned" {
-                return Ok(ProxyCallResult::RetryableFailover(formatted));
-            }
-            Self::write_gateway_error(
-                stream,
-                requested_model,
-                is_stream,
-                now_unix,
-                &formatted,
-            )?;
-            return Ok(ProxyCallResult::Completed);
-        }
-        let message = self.cloud_code_response_message(&body);
-        let Some(message) = message else {
-            let err_msg = "Gemini OAuth 上游未返回文本或工具调用结果。";
-            if upstream.routing_mode == "consolidated" || upstream.routing_mode == "pinned" {
-                return Ok(ProxyCallResult::RetryableFailover(err_msg.to_string()));
-            }
-            Self::write_gateway_error(
-                stream,
-                requested_model,
-                is_stream,
-                now_unix,
-                err_msg,
-            )?;
-            return Ok(ProxyCallResult::Completed);
-        };
-        let latency_ms = start_time.elapsed().as_millis() as u64;
-        let answer_len = message
-            .get("content")
-            .and_then(|value| value.as_str())
-            .map(str::len)
-            .unwrap_or(0);
-        // Prefer the real token usage reported by Gemini's usageMetadata.
-        // Only fall back to character-length estimates when the upstream
-        // envelope omits it, and label the fidelity accordingly so the UI
-        // never presents an estimate as measured data.
-        let (usage_input, usage_output, usage_cache_read, usage_total, usage_fidelity) =
-            match Self::gemini_usage_metadata(&body) {
-                Some((input, output, cache_read, total)) => {
-                    (Some(input), Some(output), cache_read, Some(total), "actual")
-                }
-                None => (
-                    Some((messages.len() * 10) as i64),
-                    Some(((answer_len / 4).max(1)) as i64),
-                    None,
-                    Some(((messages.len() * 10) + (answer_len / 4).max(1)) as i64),
-                    "estimated",
-                ),
-            };
-        self.total_output_tokens
-            .fetch_add(usage_output.unwrap_or(0).max(1) as usize, Ordering::Relaxed);
-        let model = serde_json::to_string(requested_model).unwrap_or_else(|_| "\"google\"".into());
-        let message_json = serde_json::to_string(&message)
-            .unwrap_or_else(|_| "{\"role\":\"assistant\",\"content\":\"\"}".into());
-        let tool_calls = message.get("tool_calls").cloned();
-        let has_tools = tool_calls.is_some();
-        let reasoning = message.get("reasoning_content").and_then(|v| v.as_str());
-        let content = message.get("content").and_then(|v| v.as_str());
-
-        let response = if is_stream {
-            let mut sse_chunks = Vec::new();
-            if let Some(reasoning_text) = reasoning {
-                if !reasoning_text.trim().is_empty() {
-                    let r_json = serde_json::to_string(reasoning_text).unwrap_or_else(|_| "\"\"".into());
-                    sse_chunks.push(format!(
-                        "data: {{\"id\":\"gemini_oauth\",\"object\":\"chat.completion.chunk\",\"created\":{now_unix},\"model\":{model},\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",\"reasoning_content\":{r_json}}},\"finish_reason\":null}}]}}\n\n"
-                    ));
-                }
-            }
-            if let Some(content_text) = content {
-                if !content_text.is_empty() {
-                    let c_json = serde_json::to_string(content_text).unwrap_or_else(|_| "\"\"".into());
-                    sse_chunks.push(format!(
-                        "data: {{\"id\":\"gemini_oauth\",\"object\":\"chat.completion.chunk\",\"created\":{now_unix},\"model\":{model},\"choices\":[{{\"index\":0,\"delta\":{{\"content\":{c_json}}},\"finish_reason\":null}}]}}\n\n"
-                    ));
-                }
-            }
-            let finish_reason = if let Some(ref tc) = tool_calls {
-                let tc_json = serde_json::to_string(tc).unwrap_or_else(|_| "[]".into());
-                sse_chunks.push(format!(
-                    "data: {{\"id\":\"gemini_oauth\",\"object\":\"chat.completion.chunk\",\"created\":{now_unix},\"model\":{model},\"choices\":[{{\"index\":0,\"delta\":{{\"tool_calls\":{tc_json}}},\"finish_reason\":null}}]}}\n\n"
-                ));
-                "tool_calls"
-            } else {
-                "stop"
-            };
-            sse_chunks.push(format!(
-                "data: {{\"id\":\"gemini_oauth\",\"object\":\"chat.completion.chunk\",\"created\":{now_unix},\"model\":{model},\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"{finish_reason}\"}}]}}\n\ndata: [DONE]\n\n"
-            ));
-
-            let mut body_str = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nAccess-Control-Allow-Origin: *\r\nx-tomo-routed-account: {}\r\nx-tomo-quota-score: {}\r\nx-tomo-routing-mode: {}\r\nConnection: close\r\n\r\n",
-                upstream.connection_id, upstream.quota_score, upstream.routing_mode
-            );
-            body_str.push_str(&sse_chunks.concat());
-            body_str
-        } else {
-            let finish_reason = if tool_calls.is_some() {
-                "tool_calls"
-            } else {
-                "stop"
-            };
-            format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nx-tomo-routed-account: {}\r\nx-tomo-quota-score: {}\r\nx-tomo-routing-mode: {}\r\nConnection: close\r\n\r\n{{\"id\":\"gemini_oauth\",\"object\":\"chat.completion\",\"created\":{now_unix},\"model\":{model},\"choices\":[{{\"index\":0,\"message\":{message_json},\"finish_reason\":\"{finish_reason}\"}}]}}",
-                upstream.connection_id, upstream.quota_score, upstream.routing_mode
-            )
-        };
-        stream.write_all(response.as_bytes())?;
-        stream.flush()?;
-        if let Ok(mut records) = self.recent_requests.lock() {
-            records.push_front(GatewayRequestRecord {
-                id: format!("req_{}_{}", now_unix, requested_model.replace(' ', "_")),
-                time: time_str.into(),
-                agent: agent.to_string(),
-                ingress_protocol: "OpenAI Chat".into(),
-                model_alias: requested_model.into(),
-                target_provider: "Google Gemini".into(),
-                target_model: upstream.target_model.clone(),
-                latency_ms,
-                ttft_ms: latency_ms,
-                tokens: usage_output.unwrap_or(0).max(1) as usize,
-                fidelity: "OAuth native".into(),
-                status: "200 OK".into(),
-            });
-        }
-        self.telemetry_store.record_event(TelemetryEvent {
-            id: format!("req_{}_{}", now_unix, requested_model.replace(' ', "_")),
-            timestamp: (now_unix * 1000) as i64,
-            agent: agent.to_string(),
-            ingress_protocol: "OpenAI Chat".into(),
-            provider: "Google Gemini".into(),
-            account: upstream._account_name.clone(),
-            model_alias: requested_model.into(),
-            target_model: upstream.target_model.clone(),
-            input_tokens: usage_input,
-            output_tokens: usage_output,
-            cache_read_tokens: usage_cache_read,
-            cache_write_tokens: None,
-            total_tokens: usage_total,
-            latency_ms: latency_ms as i64,
-            ttft_ms: latency_ms as i64,
-            status_code: 200,
-            status: "success".into(),
-            error_category: None,
-            fidelity: usage_fidelity.into(),
-            is_stream,
-            tool_calls_count: if has_tools { 1 } else { 0 },
-            estimated_cost: None,
-            currency: None,
-        });
-        Ok(ProxyCallResult::Completed)
-    }
-
-    pub(crate) fn cloud_code_generate_payload(
-        project: &str,
-        model: &str,
-        request: serde_json::Value,
-        request_id: &str,
-    ) -> serde_json::Value {
-        serde_json::json!({
-            "project": project,
-            "model": model,
-            "request": request,
-            "requestId": request_id,
-            "userAgent": "Tomo Gateway"
-        })
-    }
-
-    /// Cloud Code wraps the native Vertex/Gemini response in `response`, while
-    /// a few compatible deployments return the native payload directly.
-    #[cfg(test)]
-    fn cloud_code_response_text(body: &serde_json::Value) -> Option<String> {
-        body.pointer("/response/candidates/0/content/parts")
-            .or_else(|| body.pointer("/candidates/0/content/parts"))
-            .and_then(|value| value.as_array())
-            .map(|parts| {
-                parts
-                    .iter()
-                    .filter_map(|part| part.get("text").and_then(|text| text.as_str()))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .filter(|text| !text.trim().is_empty())
-    }
-
-    fn openai_tools_to_gemini(raw_req: &serde_json::Value) -> Option<serde_json::Value> {
-        let declarations = raw_req
-            .get("tools")?
-            .as_array()?
-            .iter()
-            .filter_map(|tool| {
-                let function = tool.get("function")?;
-                let name = function.get("name")?.as_str()?;
-                let mut declaration = serde_json::Map::new();
-                declaration.insert("name".into(), serde_json::Value::String(name.into()));
-                if let Some(description) = function.get("description") {
-                    declaration.insert("description".into(), description.clone());
-                }
-                declaration.insert(
-                    "parameters".into(),
-                    Self::normalize_tool_schema(function.get("parameters")),
-                );
-                Some(serde_json::Value::Object(declaration))
-            })
-            .collect::<Vec<_>>();
-        (!declarations.is_empty())
-            .then(|| serde_json::json!([{"functionDeclarations": declarations}]))
-    }
-
-    /// Gemini's `FunctionResponse.response` is a protobuf Struct, so its
-    /// top-level value must be a JSON object. OpenAI-compatible clients such
-    /// as DSH can legitimately return an array, string, number or boolean as
-    /// a tool result. Keep that value intact under `result` instead of sending
-    /// an invalid protobuf payload upstream.
-    fn gemini_function_response_object(response: serde_json::Value) -> serde_json::Value {
-        if response.is_object() {
-            response
-        } else {
-            serde_json::json!({"result": response})
-        }
-    }
-
-    /// Convert an OpenAI-style JSON Schema to the strict Schema protobuf used
-    /// by Gemini function declarations. Cline emits full JSON Schema keywords
-    /// such as `exclusiveMinimum`; Cloud Code rejects those unknown fields
-    /// before the model sees the request. Keep only Google's documented
-    /// function-calling subset and apply it recursively.
-    fn normalize_tool_schema(schema: Option<&serde_json::Value>) -> serde_json::Value {
-        fn normalize(value: &serde_json::Value) -> Option<serde_json::Value> {
-            let object = value.as_object()?;
-            let mut result = serde_json::Map::new();
-
-            if let Some(description) = object.get("description").and_then(|v| v.as_str()) {
-                result.insert("description".into(), serde_json::json!(description));
-            }
-            if let Some(format) = object.get("format").and_then(|v| v.as_str()) {
-                result.insert("format".into(), serde_json::json!(format));
-            }
-            if let Some(nullable) = object.get("nullable").and_then(|v| v.as_bool()) {
-                result.insert("nullable".into(), serde_json::json!(nullable));
-            }
-            if let Some(reference) = object
-                .get("ref")
-                .or_else(|| object.get("$ref"))
-                .and_then(|v| v.as_str())
-            {
-                result.insert(
-                    "ref".into(),
-                    serde_json::json!(reference.replace("#/$defs/", "#/defs/")),
-                );
-            }
-            if let Some(kind) = object.get("type") {
-                let valid_kind = |kind: &str| {
-                    matches!(
-                        kind,
-                        "object" | "array" | "string" | "number" | "integer" | "boolean" | "null"
-                    )
-                };
-                if let Some(kind) = kind.as_str().filter(|kind| valid_kind(kind)) {
-                    if kind == "null" {
-                        result.insert("nullable".into(), serde_json::json!(true));
-                    } else {
-                        result.insert("type".into(), serde_json::json!(kind));
-                    }
-                } else if let Some(kinds) = kind.as_array() {
-                    let kinds = kinds
-                        .iter()
-                        .filter_map(|value| value.as_str())
-                        .filter(|kind| valid_kind(kind))
-                        .collect::<Vec<_>>();
-                    if kinds.contains(&"null") {
-                        result.insert("nullable".into(), serde_json::json!(true));
-                    }
-                    if let Some(kind) = kinds.into_iter().find(|kind| *kind != "null") {
-                        result.insert("type".into(), serde_json::json!(kind));
-                    }
-                }
-            }
-            if let Some(properties) = object.get("properties").and_then(|v| v.as_object()) {
-                let properties = properties
-                    .iter()
-                    .filter_map(|(name, value)| normalize(value).map(|value| (name.clone(), value)))
-                    .collect::<serde_json::Map<_, _>>();
-                result.insert("properties".into(), serde_json::Value::Object(properties));
-            }
-            if let Some(required) = object.get("required").and_then(|v| v.as_array()) {
-                let required = required
-                    .iter()
-                    .filter_map(|value| value.as_str())
-                    .collect::<Vec<_>>();
-                result.insert("required".into(), serde_json::json!(required));
-            }
-            if let Some(items) = object.get("items").and_then(normalize) {
-                result.insert("items".into(), items);
-            }
-            if let Some(values) = object.get("anyOf").and_then(|value| value.as_array()) {
-                let values = values.iter().filter_map(normalize).collect::<Vec<_>>();
-                if !values.is_empty() {
-                    result.insert("anyOf".into(), serde_json::Value::Array(values));
-                }
-            }
-            if let Some(values) = object.get("enum").and_then(|value| value.as_array()) {
-                let values = values
-                    .iter()
-                    .filter_map(|value| match value {
-                        serde_json::Value::String(value) => Some(value.clone()),
-                        serde_json::Value::Number(value) => Some(value.to_string()),
-                        serde_json::Value::Bool(value) => Some(value.to_string()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                if !values.is_empty() {
-                    result.insert("enum".into(), serde_json::json!(values));
-                }
-            }
-            if let Some(definitions) = object
-                .get("defs")
-                .or_else(|| object.get("$defs"))
-                .and_then(|value| value.as_object())
-            {
-                let definitions = definitions
-                    .iter()
-                    .filter_map(|(name, value)| normalize(value).map(|value| (name.clone(), value)))
-                    .collect::<serde_json::Map<_, _>>();
-                if !definitions.is_empty() {
-                    result.insert("defs".into(), serde_json::Value::Object(definitions));
-                }
-            }
-            Some(serde_json::Value::Object(result))
-        }
-
-        let mut normalized = schema
-            .and_then(normalize)
-            .unwrap_or_else(|| serde_json::json!({}));
-        if !normalized.is_object() {
-            normalized = serde_json::json!({});
-        }
-        // Function arguments are always an object for the Gemini/Claude tool
-        // bridge.  A malformed top-level `type` must not poison all tools.
-        if normalized.get("type").is_none() {
-            normalized["type"] = serde_json::json!("object");
-        }
-        normalized
-    }
-
-    fn openai_tool_choice_to_gemini(
-        choice: Option<&serde_json::Value>,
-    ) -> Option<serde_json::Value> {
-        let choice = choice?;
-        let mut config = serde_json::Map::new();
-        if let Some(name) = choice
-            .pointer("/function/name")
-            .and_then(|value| value.as_str())
-        {
-            config.insert("mode".into(), serde_json::json!("ANY"));
-            config.insert("allowedFunctionNames".into(), serde_json::json!([name]));
-        } else {
-            match choice.as_str() {
-                Some("none") => {
-                    config.insert("mode".into(), serde_json::json!("NONE"));
-                }
-                Some("required") => {
-                    config.insert("mode".into(), serde_json::json!("ANY"));
-                }
-                Some("auto") | None => return None,
-                Some(_) => return None,
-            }
-        }
-        Some(serde_json::json!({"functionCallingConfig": config}))
-    }
-
-    fn openai_tool_name_for_call(messages: &[serde_json::Value], call_id: &str) -> Option<String> {
-        messages.iter().rev().find_map(|message| {
-            message
-                .get("tool_calls")?
-                .as_array()?
-                .iter()
-                .find_map(|call| {
-                    (call.get("id").and_then(|value| value.as_str()) == Some(call_id))
-                        .then(|| {
-                            call.pointer("/function/name")
-                                .and_then(|value| value.as_str())
-                                .map(str::to_string)
-                        })
-                        .flatten()
-                })
-        })
-    }
-
-    /// Sends the OAuth Cloud Code request through the inherited network route
-    /// or, on retry, directly. It deliberately never places credentials in
-    /// returned diagnostics.
-    pub(crate) fn run_gemini_cloud_code_request(
-        upstream: &UpstreamEndpoint,
-        payload: &serde_json::Value,
-        bypass_proxy: bool,
-    ) -> Result<std::process::Output, String> {
-        let mut command = std::process::Command::new("curl");
-        command
-            .arg("-sS")
-            // HTTP 4xx/5xx must be an actionable failure too. Without this,
-            // curl exits successfully for a body-less 502 and the Gateway
-            // cannot perform its direct-network retry.
-            .arg("--fail-with-body")
-            .arg("--connect-timeout")
-            .arg("5")
-            .arg("--max-time")
-            .arg("90")
-            .arg("-X")
-            .arg("POST")
-            .arg(&upstream.url)
-            .arg("-H")
-            .arg(format!("Authorization: {}", upstream.auth_header))
-            .arg("-H")
-            .arg("Content-Type: application/json")
-            .arg("-H")
-            .arg("User-Agent: antigravity")
-            .arg("-H")
-            .arg(r#"Client-Metadata: {"ideType":"ANTIGRAVITY"}"#)
-            .arg("--data-binary")
-            .arg("@-")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        if bypass_proxy {
-            command.arg("--noproxy").arg("*");
-        } else if let Some(proxy) = Self::gemini_proxy_override() {
-            command.arg("--proxy").arg(proxy);
-        }
-        for (name, value) in &upstream.extra_headers {
-            command.arg("-H").arg(format!("{name}: {value}"));
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|error| format!("无法启动 Gemini OAuth 请求：{error}"))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            use std::io::Write;
-            let _ = stdin.write_all(payload.to_string().as_bytes());
-        }
-        child
-            .wait_with_output()
-            .map_err(|error| format!("等待 Gemini OAuth 响应失败：{error}"))
-    }
-
-    fn curl_failure_message(output: &std::process::Output) -> String {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let transport = stderr.trim();
-        let upstream = Self::gemini_upstream_error_summary(&output.stdout);
-        match (upstream, transport.is_empty()) {
-            (Some(upstream), false) => format!(
-                "{upstream}；传输详情：{}",
-                Self::diagnostic_excerpt(transport, 240)
-            ),
-            (Some(upstream), true) => upstream,
-            (None, false) => Self::diagnostic_excerpt(transport, 400),
-            (None, true) => format!("curl 退出码 {:?}", output.status.code()),
-        }
-    }
-
-    /// A provider-specific route avoids forcing every GUI application onto
-    /// SOCKS just because one Google endpoint is unstable over HTTP CONNECT.
-    fn gemini_proxy_override() -> Option<String> {
-        if let Some(proxy) = std::env::var("TOMO_GEMINI_PROXY")
-            .ok()
-            .and_then(|value| Self::validated_proxy_url(&value, false))
-        {
-            return Some(proxy);
-        }
-
-        // A SOCKS proxy advertised by the host is safer for Cloud Code when
-        // its DNS is resolved by the proxy. Curl otherwise prefers HTTPS_PROXY
-        // (HTTP CONNECT), which is unreliable for some local proxy clients.
-        for key in ["all_proxy", "ALL_PROXY"] {
-            if let Some(proxy) = std::env::var(key)
-                .ok()
-                .and_then(|value| Self::validated_proxy_url(&value, true))
-            {
-                return Some(proxy);
-            }
-        }
-
-        None
-    }
-
-    fn validated_proxy_url(value: &str, prefer_remote_dns: bool) -> Option<String> {
-        let value = value.trim();
-        if value.is_empty() || value.chars().any(char::is_whitespace) {
-            return None;
-        }
-        if prefer_remote_dns {
-            if let Some(address) = value.strip_prefix("socks5://") {
-                return Some(format!("socks5h://{address}"));
-            }
-            if value.starts_with("socks5h://") {
-                return Some(value.to_string());
-            }
-            return None;
-        }
-        ["http://", "https://", "socks5://", "socks5h://"]
-            .iter()
-            .any(|scheme| value.starts_with(scheme))
-            .then(|| value.to_string())
-    }
-
-    /// Extracts the useful, non-secret portion of Google's error response.
-    /// OAuth credentials live in request headers and must never be copied into
-    /// diagnostics, so only known error fields are read from JSON responses.
-    fn gemini_upstream_error_summary(stdout: &[u8]) -> Option<String> {
-        let body = String::from_utf8_lossy(stdout);
-        let body = body.trim();
-        if body.is_empty() {
-            return None;
-        }
-
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
-            // Reverse proxies sometimes return a short plain-text/HTML error.
-            // Strip markup to make it readable while keeping the excerpt small.
-            let mut text = String::with_capacity(body.len().min(320));
-            let mut inside_tag = false;
-            for character in body.chars() {
-                match character {
-                    '<' => inside_tag = true,
-                    '>' => inside_tag = false,
-                    _ if !inside_tag => text.push(character),
-                    _ => {}
-                }
-            }
-            let excerpt = Self::diagnostic_excerpt(&text, 280);
-            return (!excerpt.is_empty()).then(|| format!("上游响应：{excerpt}"));
-        };
-
-        let error = value.get("error").unwrap_or(&value);
-        let mut fields = Vec::new();
-        if let Some(code) = error.get("code").and_then(|item| item.as_i64()) {
-            fields.push(format!("HTTP {code}"));
-        }
-        if let Some(status) = error.get("status").and_then(|item| item.as_str()) {
-            fields.push(Self::diagnostic_excerpt(status, 80));
-        }
-        if let Some(message) = error
-            .get("message")
-            .and_then(|item| item.as_str())
-            .or_else(|| error.as_str())
-        {
-            fields.push(Self::diagnostic_excerpt(message, 360));
-        }
-        if let Some(description) = value
-            .get("error_description")
-            .and_then(|item| item.as_str())
-        {
-            fields.push(Self::diagnostic_excerpt(description, 240));
-        }
-
-        let mut reasons = Vec::new();
-        if let Some(details) = error.get("details").and_then(|item| item.as_array()) {
-            for detail in details {
-                for key in ["reason", "status", "message", "description", "retryDelay"] {
-                    if let Some(item) = detail.get(key).and_then(|item| item.as_str()) {
-                        let item = Self::diagnostic_excerpt(item, 160);
-                        if !item.is_empty() && !reasons.contains(&item) {
-                            reasons.push(item);
-                        }
-                    }
-                }
-                if let Some(violations) = detail.get("violations").and_then(|item| item.as_array()) {
-                    for violation in violations {
-                        if let Some(description) = violation
-                            .get("description")
-                            .and_then(|item| item.as_str())
-                        {
-                            let description = Self::diagnostic_excerpt(description, 200);
-                            if !description.is_empty() && !reasons.contains(&description) {
-                                reasons.push(description);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if !reasons.is_empty() {
-            fields.push(format!("原因：{}", reasons.join(" / ")));
-        }
-
-        if fields.is_empty() {
-            Some("上游返回了 JSON 错误，但未包含标准 error/message 字段".into())
-        } else {
-            Some(format!("上游响应：{}", fields.join(" · ")))
-        }
-    }
-
-    fn diagnostic_excerpt(value: &str, limit: usize) -> String {
-        let words = value.split_whitespace().collect::<Vec<_>>();
-        let mut safe_words: Vec<String> = Vec::with_capacity(words.len());
-        let mut redact_words = 0usize;
-        for word in words {
-            if redact_words > 0 {
-                redact_words -= 1;
-                continue;
-            }
-            let lower = word.to_ascii_lowercase();
-            if lower == "bearer" {
-                safe_words.push("Bearer [REDACTED]".into());
-                redact_words = 1;
-                continue;
-            }
-            let sensitive_key = [
-                "authorization",
-                "access_token",
-                "refresh_token",
-                "client_secret",
-                "api_key",
-            ]
-            .iter()
-            .any(|key| {
-                lower == *key
-                    || lower == format!("{key}:")
-                    || lower.starts_with(&format!("{key}="))
-            });
-            if sensitive_key {
-                if let Some((key, _)) = word.split_once('=') {
-                    safe_words.push(format!("{key}=[REDACTED]"));
-                } else {
-                    safe_words.push(format!("{word} [REDACTED]"));
-                    redact_words = if lower.starts_with("authorization") { 2 } else { 1 };
-                }
-                continue;
-            }
-            safe_words.push(word.into());
-        }
-        let normalized = safe_words.join(" ");
-        let mut excerpt: String = normalized.chars().take(limit).collect();
-        if normalized.chars().count() > limit {
-            excerpt.push('…');
-        }
-        excerpt
-    }
-
-    fn log_gateway_error(message: &str) {
-        use std::io::Write;
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/qiizo".into());
-        let directory = std::path::Path::new(&home).join("Library/Application Support/Tomo");
-        if std::fs::create_dir_all(&directory).is_err() {
-            return;
-        }
-        let path = directory.join("gateway.log");
-        if std::fs::metadata(&path)
-            .map(|metadata| metadata.len() > 512 * 1024)
-            .unwrap_or(false)
-        {
-            let _ = std::fs::write(&path, "");
-        }
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            let timestamp = Self::current_unix_seconds();
-            let _ = writeln!(file, "[{timestamp}] {message}");
-        }
-    }
-
-    /// Pi and Hermes may recreate OpenAI-compatible tool-call IDs when they
-    /// reconstruct a conversation. Gemini requires the original thought
-    /// signature nevertheless, so retain it under both the generated ID and
-    /// a stable function-name/arguments key.
-    fn gemini_thought_signature_key(name: &str, args: &serde_json::Value) -> String {
-        let arguments = serde_json::to_string(args).unwrap_or_else(|_| "{}".into());
-        format!("function:{name}:{arguments}")
-    }
-
-    fn gemini_thought_signature_for_call(
-        &self,
-        call_id: &str,
-        name: &str,
-        args: &serde_json::Value,
-    ) -> Option<String> {
-        let cache = self.gemini_thought_signatures.lock().ok()?;
-        cache.get(call_id).cloned().or_else(|| {
-            cache
-                .get(&Self::gemini_thought_signature_key(name, args))
-                .cloned()
-        })
-    }
-
-    fn cloud_code_response_message(&self, body: &serde_json::Value) -> Option<serde_json::Value> {
-        let parts = body
-            .pointer("/response/candidates/0/content/parts")
-            .or_else(|| body.pointer("/candidates/0/content/parts"))?
-            .as_array()?;
-        let mut reasoning_parts = Vec::new();
-        let mut text_parts = Vec::new();
-        for part in parts {
-            if let Some(text) = part.get("text").and_then(|text| text.as_str()) {
-                let is_thought = part.get("thought").and_then(|t| t.as_bool()).unwrap_or(false);
-                if is_thought {
-                    reasoning_parts.push(text);
-                } else {
-                    text_parts.push(text);
-                }
-            }
-        }
-        let reasoning = reasoning_parts.join("\n");
-        let text = text_parts.join("\n");
-        let mut tool_calls = Vec::new();
-        for part in parts {
-            let Some(call) = part.get("functionCall") else {
-                continue;
-            };
-            let Some(name) = call.get("name").and_then(|value| value.as_str()) else {
-                continue;
-            };
-            let args = call
-                .get("args")
-                .cloned()
-                .unwrap_or_else(|| serde_json::json!({}));
-            let Some(arguments) = serde_json::to_string(&args).ok() else {
-                continue;
-            };
-            let mut function = serde_json::json!({"name":name,"arguments":arguments});
-            let call_id = format!(
-                "call_gemini_{}",
-                self.total_tool_calls.fetch_add(1, Ordering::Relaxed)
-            );
-            if let Some(signature) = part
-                .get("thoughtSignature")
-                .or_else(|| part.get("thought_signature"))
-                .or_else(|| call.get("thoughtSignature"))
-                .or_else(|| call.get("thought_signature"))
-                .and_then(|value| value.as_str())
-            {
-                // This vendor extension is ignored by ordinary OpenAI
-                // providers but preserves this Gemini call's required state.
-                function["thought_signature"] = serde_json::json!(signature);
-                if let Ok(mut cache) = self.gemini_thought_signatures.lock() {
-                    if cache.len() >= 1024 {
-                        cache.clear();
-                    }
-                    cache.insert(call_id.clone(), signature.to_string());
-                    cache.insert(
-                        Self::gemini_thought_signature_key(name, &args),
-                        signature.to_string(),
-                    );
-                }
-            }
-            let index = tool_calls.len();
-            tool_calls.push(serde_json::json!({"index": index, "id": call_id, "type":"function", "function":function}));
-        }
-        if text.trim().is_empty() && tool_calls.is_empty() && reasoning.trim().is_empty() {
-            return None;
-        }
-        let mut message = serde_json::json!({"role":"assistant", "content": if text.trim().is_empty() { serde_json::Value::Null } else { serde_json::Value::String(text) }});
-        if !reasoning.trim().is_empty() {
-            message["reasoning_content"] = serde_json::Value::String(reasoning);
-        }
-        if !tool_calls.is_empty() {
-            message["tool_calls"] = serde_json::Value::Array(tool_calls);
-        }
-        Some(message)
-    }
-
-    /// Extract or map an incoming thinking/reasoning budget for Gemini's `thinkingConfig`.
-    /// Supports OpenAI's `reasoning_effort` ("none" -> 0, "low" -> 1024, "medium" -> 2048, "high" -> 8192),
-    /// Anthropic's `thinking` object ({"type":"disabled"} -> 0, {"budget_tokens":N} -> N),
-    /// and Gemini native `thinking_budget` / `thinkingBudget` / `thinkingConfig.thinkingBudget`.
-    pub(crate) fn gemini_thinking_budget(raw_req: &serde_json::Value) -> Option<i64> {
-        // 1. OpenAI reasoning_effort
-        if let Some(re) = raw_req.get("reasoning_effort") {
-            if let Some(s) = re.as_str() {
-                let trimmed = s.trim().to_lowercase();
-                match trimmed.as_str() {
-                    "none" | "off" | "disabled" => return Some(0),
-                    "low" => return Some(1024),
-                    "medium" => return Some(2048),
-                    "high" => return Some(8192),
-                    _ => {
-                        if let Ok(num) = trimmed.parse::<i64>() {
-                            return Some(num);
-                        }
-                    }
-                }
-            } else if let Some(num) = re.as_i64() {
-                return Some(num);
-            }
-        }
-
-        // 2. Anthropic thinking block
-        if let Some(th) = raw_req.get("thinking") {
-            if let Some(obj) = th.as_object() {
-                if let Some(t) = obj.get("type").and_then(|v| v.as_str()) {
-                    if t.eq_ignore_ascii_case("disabled") {
-                        return Some(0);
-                    }
-                }
-                if let Some(budget) = obj.get("budget_tokens").and_then(|v| v.as_i64()) {
-                    return Some(budget);
-                }
-            } else if let Some(b) = th.as_bool() {
-                if !b {
-                    return Some(0);
-                }
-            }
-        }
-
-        // 3. Direct thinking_budget / thinkingBudget
-        if let Some(tb) = raw_req.get("thinking_budget").or_else(|| raw_req.get("thinkingBudget")) {
-            if let Some(num) = tb.as_i64() {
-                return Some(num);
-            } else if let Some(s) = tb.as_str() {
-                if let Ok(num) = s.trim().parse::<i64>() {
-                    return Some(num);
-                }
-            }
-        }
-
-        // 4. Nested thinkingConfig / thinking_config
-        if let Some(num) = raw_req
-            .pointer("/thinkingConfig/thinkingBudget")
-            .or_else(|| raw_req.pointer("/thinking_config/thinking_budget"))
-            .and_then(|v| v.as_i64())
-        {
-            return Some(num);
-        }
-
-        None
-    }
-
-    /// Extract the real token usage from a Gemini `GenerateContentResponse`.
-    /// Cloud Code wraps the response in an outer `response` object; plain
-    /// Gemini API responses carry `usageMetadata` at the top level.
-    /// Returns (input, output, cache_read, total) where `input` is the raw
-    /// `promptTokenCount` (already includes cached tokens) and `output`
-    /// combines `candidatesTokenCount` with hidden `thoughtsTokenCount`.
-    fn gemini_usage_metadata(
-        body: &serde_json::Value,
-    ) -> Option<(i64, i64, Option<i64>, i64)> {
-        let usage = body
-            .pointer("/response/usageMetadata")
-            .or_else(|| body.pointer("/usageMetadata"))?;
-        let input = usage.get("promptTokenCount").and_then(|v| v.as_i64())?;
-        let candidates = usage
-            .get("candidatesTokenCount")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        let thoughts = usage
-            .get("thoughtsTokenCount")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        let cache_read = usage
-            .get("cachedContentTokenCount")
-            .and_then(|v| v.as_i64())
-            .filter(|value| *value > 0);
-        let total = usage
-            .get("totalTokenCount")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(input + candidates + thoughts);
-        Some((input, candidates + thoughts, cache_read, total))
     }
 
     /// Bridge an OpenAI / Codex subscription directly through OpenAI's native
@@ -6498,31 +4759,6 @@ impl GatewayServer {
             .collect()
     }
 
-    /// Split an inline `data:<mime>;base64,<payload>` URL, the form clients use
-    /// for an attached file. Returns `None` for a remote URL, which has no
-    /// inlinable Gemini equivalent.
-    fn parse_inline_data_url(url: &str) -> Option<(String, String)> {
-        let rest = url.strip_prefix("data:")?;
-        let (meta, payload) = rest.split_once(',')?;
-        let mime = meta.split(';').next()?.trim();
-        if !meta.to_ascii_lowercase().contains("base64") || mime.is_empty() || payload.trim().is_empty()
-        {
-            return None;
-        }
-        Some((mime.to_string(), payload.to_string()))
-    }
-
-    /// Gemini Cloud Code `inlineData` parts for one message's attachments.
-    fn gemini_inline_data_parts(content: Option<&serde_json::Value>) -> Vec<serde_json::Value> {
-        Self::message_image_urls(content)
-            .iter()
-            .filter_map(|url| Self::parse_inline_data_url(url))
-            .map(|(mime_type, data)| {
-                serde_json::json!({"inlineData": {"mimeType": mime_type, "data": data}})
-            })
-            .collect()
-    }
-
     /// Responses-API content parts for one user message, images included.
     fn codex_user_content_parts(content: Option<&serde_json::Value>) -> Vec<serde_json::Value> {
         let mut parts = Vec::new();
@@ -6771,6 +5007,11 @@ impl GatewayServer {
             explicit_provider = inferred_prov;
         }
 
+        // Previously exported provider-qualified IDs must never fall back to another provider.
+        if explicit_provider == Some("google") || inferred_prov == Some("google") {
+            return Err("Tomo 已移除 Google Gemini OAuth 路由。".into());
+        }
+
         // When explicit provider is not given, inspect connections-v1.json first
         // to discover which account actually owns this model, rather than guessing by substring.
         if explicit_provider.is_none() {
@@ -6870,13 +5111,10 @@ impl GatewayServer {
                             (account_found, model_found)
                         };
 
-                    let gemini_accs = registry.get("geminiConnections").and_then(|a| a.as_array());
                     let opencode_accs = registry.get("openCodeConnections").and_then(|a| a.as_array());
                     let deepseek_accs = registry.get("deepSeekConnections").and_then(|a| a.as_array());
                     let codex_accs = registry.get("codexAccounts").and_then(|a| a.as_array());
 
-                    let (gemini_acc, gemini_model) =
-                        account_matches_and_has_model(gemini_accs, "google");
                     let (opencode_acc, opencode_model) =
                         account_matches_and_has_model(opencode_accs, "opencode");
                     let (deepseek_acc, deepseek_model) =
@@ -6885,7 +5123,6 @@ impl GatewayServer {
                         account_matches_and_has_model(codex_accs, "openai");
 
                     let matched_with_model: Vec<(&str, bool)> = [
-                        ("google", gemini_model),
                         ("opencode", opencode_model),
                         ("deepseek", deepseek_model),
                         ("openai", codex_model),
@@ -6898,9 +5135,7 @@ impl GatewayServer {
                         explicit_provider = Some(matched_with_model[0].0);
                     } else if matched_with_model.len() > 1 {
                         // Disambiguate by model's native/primary platform ownership:
-                        if base_model.contains("gemini") {
-                            explicit_provider = Some("google");
-                        } else if base_model.starts_with("gpt-") || base_model.starts_with("o1") || base_model.starts_with("o3") || base_model.starts_with("o4") {
+                        if base_model.starts_with("gpt-") || base_model.starts_with("o1") || base_model.starts_with("o3") || base_model.starts_with("o4") {
                             explicit_provider = Some("openai");
                         } else if base_model.starts_with("deepseek") && deepseek_model {
                             explicit_provider = Some("deepseek");
@@ -6911,7 +5146,6 @@ impl GatewayServer {
                         }
                     } else if account_filter.is_some() {
                         let matched_providers = [
-                            ("google", gemini_acc),
                             ("opencode", opencode_acc),
                             ("deepseek", deepseek_acc),
                             ("openai", codex_acc),
@@ -6928,10 +5162,6 @@ impl GatewayServer {
             }
         }
 
-        let is_google = match explicit_provider {
-            Some(provider) => provider == "google",
-            None => base_model.contains("gemini"),
-        };
         let is_openai = match explicit_provider {
             Some(provider) => provider == "openai",
             None => {
@@ -6958,182 +5188,6 @@ impl GatewayServer {
                     || base_model.contains("claude")
             }
         };
-
-        // 1. Google Gemini 专属通道（严格隔离，只使用已登录账号的 OAuth 凭证）
-        if is_google {
-            let conn_path = format!("{app_support}/connections-v1.json");
-            let mut oauth_failures = Vec::new();
-            if let Ok(content) = std::fs::read_to_string(&conn_path) {
-                if let Ok(registry) = serde_json::from_str::<serde_json::Value>(&content) {
-                    if let Some(accounts) =
-                        registry.get("geminiConnections").and_then(|a| a.as_array())
-                    {
-                        let prov_mode = settings.routing_mode_for_provider("google");
-                        let pinned_target = if account_filter.is_none() && prov_mode == "pinnedAccount" {
-                            settings.pinned_account_for_provider("google")
-                        } else {
-                            None
-                        };
-                        let mut candidates: Vec<(i64, String, UpstreamEndpoint)> = Vec::new();
-                        for acc in accounts {
-                            if !acc
-                                .get("isEnabled")
-                                .and_then(|e| e.as_bool())
-                                .unwrap_or(true)
-                            {
-                                continue;
-                            }
-                            let display_name = acc
-                                .get("displayName")
-                                .and_then(|d| d.as_str())
-                                .unwrap_or("");
-                            let email = acc.get("email").and_then(|e| e.as_str()).unwrap_or("");
-                            let label = acc.get("label").and_then(|l| l.as_str()).unwrap_or("");
-                            let handle = acc
-                                .get("credentialHandle")
-                                .and_then(|h| h.as_str())
-                                .unwrap_or("");
-
-                            let (slug, friendly_name) = Self::friendly_account_slug(
-                                Some(display_name),
-                                Some(email),
-                                label,
-                            );
-                            let id = Self::connection_id(acc);
-                            let short_id = Self::connection_short_id(acc);
-                            let scoped_slug = format!("{slug}-google");
-                            let full_slug = format!("{slug}-google-{short_id}");
-                            let id_slug = format!("{slug}-{short_id}");
-                            let account_display = format!("{friendly_name} (Google · {short_id})");
-
-                            let matched = match account_filter {
-                                Some(filter) => {
-                                    if let Some(ref sid) = filter_short_id {
-                                        sid.eq_ignore_ascii_case(&short_id) || id.to_lowercase().replace('-', "").starts_with(sid)
-                                    } else {
-                                        Self::gateway_account_filter_matches(
-                                            filter,
-                                            &[display_name, email, label, &slug, &scoped_slug, &full_slug, &id_slug, &short_id, &id, &account_display],
-                                        ) || clean_account_filter.as_deref().map_or(false, |cf| {
-                                            Self::gateway_account_filter_matches(
-                                                cf,
-                                                &[display_name, email, label, &slug, &id_slug, &short_id],
-                                            )
-                                        })
-                                    }
-                                }
-                                None => {
-                                    !exclusions.contains(&id)
-                                }
-                            };
-
-                            if matched {
-                                match Self::gemini_oauth_access_token(&app_support, handle) {
-                                    Ok(access_token) => {
-                                        let requested = base_model.trim().to_lowercase();
-                                        let normalized = |value: &str| {
-                                            value
-                                                .trim()
-                                                .trim_start_matches("models/")
-                                                .trim_start_matches("MODEL_GOOGLE_")
-                                                .trim_start_matches("MODEL_OPENAI_")
-                                                .to_lowercase()
-                                                .replace('_', "-")
-                                        };
-                                        let target_model = acc
-                                        .get("availableModelIDs")
-                                        .and_then(|models| models.as_array())
-                                        .and_then(|models| models.iter().filter_map(|model| model.as_str()).find(|candidate| {
-                                            candidate.eq_ignore_ascii_case(base_model)
-                                                || candidate.strip_suffix("-tiered").map(|alias| alias.eq_ignore_ascii_case(base_model)).unwrap_or(false)
-                                                || normalized(candidate) == requested
-                                        }))
-                                        .map(str::to_owned);
-
-                                        if let Some(target_model) = target_model {
-                                            let score = Self::score_gemini_account(acc);
-                                            let is_cooling = AccountDynamicState::global()
-                                                .lock()
-                                                .ok()
-                                                .map_or(false, |s| s.is_cooling_down(&id));
-                                            let is_pinned_hit = prov_mode == "pinnedAccount"
-                                                && pinned_target.map_or(false, |pid| id == pid)
-                                                && !is_cooling
-                                                && score > 0;
-
-                                            let routing_mode = if is_pinned_hit {
-                                                "pinned".to_string()
-                                            } else if account_filter.is_none() && (settings.is_provider_consolidated("google") || prov_mode == "pinnedAccount") {
-                                                "consolidated".to_string()
-                                            } else {
-                                                "direct".to_string()
-                                            };
-                                            let endpoint = UpstreamEndpoint {
-                                                url: "https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent".into(),
-                                                auth_header: format!("Bearer {access_token}"),
-                                                extra_headers: Vec::new(),
-                                                project: acc
-                                                    .get("projectId")
-                                                    .and_then(|project| project.as_str())
-                                                    .filter(|project| !project.trim().is_empty())
-                                                    .map(str::to_owned),
-                                                target_model,
-                                                provider_name: "Google Gemini".into(),
-                                                _account_name: account_display,
-                                                codex_home: None,
-                                                connection_id: id.clone(),
-                                                quota_score: score,
-                                                routing_mode,
-                                            };
-
-                                            if is_pinned_hit {
-                                                if let Ok(mut s) = AccountDynamicState::global().lock() {
-                                                    s.record_served(&endpoint.connection_id);
-                                                }
-                                                return Ok(endpoint);
-                                            } else {
-                                                if prov_mode == "pinnedAccount" && pinned_target.map_or(false, |pid| id == pid) {
-                                                    GatewaySettings::persist_fallback_to_smooth(home, "google");
-                                                }
-                                                if account_filter.is_some() || (!settings.is_provider_consolidated("google") && prov_mode != "pinnedAccount") {
-                                                    if let Ok(mut s) = AccountDynamicState::global().lock() {
-                                                        s.record_served(&endpoint.connection_id);
-                                                    }
-                                                    return Ok(endpoint);
-                                                } else {
-                                                    candidates.push((score, id, endpoint));
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Err(error) => oauth_failures.push(error),
-                                }
-                            }
-                        }
-
-                        let prov_mode = settings.routing_mode_for_provider("google");
-                        if let Some(mut picked) = Self::sort_and_pick_candidate("google", prov_mode, &mut candidates) {
-                            if prov_mode == "pinnedAccount" {
-                                if pinned_target == Some(&picked.connection_id) && picked.quota_score > 0 {
-                                    picked.routing_mode = "pinned".to_string();
-                                } else {
-                                    picked.routing_mode = "consolidated".to_string();
-                                    GatewaySettings::persist_fallback_to_smooth(home, "google");
-                                }
-                            }
-                            return Ok(picked);
-                        }
-                    }
-                }
-            }
-            let account = account_filter.unwrap_or("默认");
-            if let Some(error) = oauth_failures.into_iter().next() {
-                return Err(format!(
-                    "Google Gemini 账号 [{account}] 的 OAuth 凭证暂时不可用：{error}"
-                ));
-            }
-            return Err(format!("Google Gemini 账号 [{account}] 的 OAuth 凭证不可用，请在 Tomo 重新登录该 Google 账号后重试。"));
-        }
 
         // 2. OpenAI / Codex 专属通道 (严格隔离，绝不降级)
         if is_openai {
@@ -7241,7 +5295,6 @@ impl GatewayServer {
                                     url: String::new(),
                                     auth_header: String::new(),
                                     extra_headers: vec![],
-                                    project: None,
                                     target_model,
                                     provider_name: "OpenAI / ChatGPT".into(),
                                     _account_name: account_display,
@@ -7402,7 +5455,6 @@ impl GatewayServer {
                                             url: "https://api.deepseek.com/chat/completions".into(),
                                             auth_header: format!("Bearer {key}"),
                                             extra_headers: vec![],
-                                            project: None,
                                             target_model,
                                             provider_name: "DeepSeek 官方".into(),
                                             _account_name: account_display,
@@ -7591,7 +5643,6 @@ impl GatewayServer {
                                             url,
                                             auth_header: format!("Bearer {key}"),
                                             extra_headers,
-                                            project: None,
                                             target_model,
                                             provider_name: "OpenCode 聚合平台".into(),
                                             _account_name: account_display,
@@ -7907,192 +5958,6 @@ impl GatewayServer {
             })
     }
 
-    /// Loads the user-owned Gemini OAuth session and refreshes it when a
-    /// refresh token exists. A successful refresh is atomically persisted so
-    /// the next routed request does not need to refresh again.
-    pub(crate) fn gemini_oauth_access_token(app_support: &str, handle: &str) -> Result<String, String> {
-        if handle.trim().is_empty() {
-            return Err("Google OAuth credential handle is missing".into());
-        }
-        let path = format!("{app_support}/gemini_oauth/{handle}.json");
-        let raw = std::fs::read_to_string(&path)
-            .map_err(|_| "Google OAuth token is missing; sign in again".to_string())?;
-        let mut token: serde_json::Value = serde_json::from_str(&raw)
-            .map_err(|_| "Google OAuth token file is invalid; sign in again".to_string())?;
-        let existing_access = token
-            .get("accessToken")
-            .and_then(|value| value.as_str())
-            .filter(|value| !value.trim().is_empty())
-            .map(str::to_owned);
-        // Do not refresh a still-valid access token for every routed request.
-        // Some user-owned legacy OAuth clients require a secret only during
-        // refresh.  The native App can continue using its valid access token,
-        // and the Gateway must do the same until it is actually near expiry.
-        if existing_access.is_some() && Self::gemini_access_token_is_fresh(&token) {
-            return Ok(existing_access.expect("checked is_some"));
-        }
-        let refresh_token = token
-            .get("refreshToken")
-            .and_then(|value| value.as_str())
-            .filter(|value| !value.trim().is_empty());
-
-        let Some(refresh_token) = refresh_token else {
-            return existing_access
-                .ok_or_else(|| "Google OAuth access token is missing; sign in again".into());
-        };
-        let client_id = token
-            .get("clientID")
-            .and_then(|value| value.as_str())
-            .map(str::to_owned)
-            .or_else(|| std::env::var("TOMO_GEMINI_OAUTH_CLIENT_ID").ok())
-            .filter(|value| !value.trim().is_empty());
-        let Some(client_id) = client_id else {
-            return existing_access.ok_or_else(|| {
-                "Gemini OAuth client configuration is missing; restart Tomo".into()
-            });
-        };
-
-        let refreshed = Self::refresh_gemini_oauth_token(&client_id, refresh_token)?;
-        let refreshed_access = refreshed
-            .get("access_token")
-            .and_then(|value| value.as_str())
-            .filter(|value| !value.trim().is_empty())
-            .map(str::to_owned);
-
-        let Some(refreshed_access) = refreshed_access else {
-            let provider_error = refreshed
-                .get("error")
-                .and_then(|value| value.as_str())
-                .unwrap_or("unknown_error");
-            let provider_description = refreshed
-                .get("error_description")
-                .and_then(|value| value.as_str())
-                .unwrap_or("Google did not return a usable access token");
-            if let Some(access_token) =
-                existing_access.filter(|_| Self::gemini_access_token_is_unexpired(&token))
-            {
-                return Ok(access_token);
-            }
-            return Err(format!("Google OAuth refresh was rejected ({provider_error}): {provider_description}. Please sign in again."));
-        };
-
-        let expires_in = refreshed
-            .get("expires_in")
-            .and_then(|value| value.as_i64())
-            .unwrap_or(3_600)
-            .clamp(60, 86_400);
-        let now_unix = Self::current_unix_seconds();
-        token["accessToken"] = serde_json::Value::String(refreshed_access.clone());
-        token["expiresAt"] = serde_json::Value::String(Self::format_rfc3339_utc(
-            now_unix.saturating_add(expires_in),
-        ));
-        if let Some(new_refresh_token) = refreshed
-            .get("refresh_token")
-            .and_then(|value| value.as_str())
-            .filter(|value| !value.trim().is_empty())
-        {
-            token["refreshToken"] = serde_json::Value::String(new_refresh_token.to_string());
-        }
-        Self::persist_gemini_oauth_token(&path, &token)?;
-        Ok(refreshed_access)
-    }
-
-    /// Refresh through the configured network route first. If a stale local
-    /// proxy prevents curl from connecting, retry once without proxy settings;
-    /// this keeps an OAuth renewal from requiring the user to re-authorize.
-    fn refresh_gemini_oauth_token(
-        client_id: &str,
-        refresh_token: &str,
-    ) -> Result<serde_json::Value, String> {
-        let via_environment = Self::run_gemini_oauth_refresh(client_id, refresh_token, false);
-        match via_environment {
-            Ok(value) => Ok(value),
-            Err(environment_error) => Self::run_gemini_oauth_refresh(client_id, refresh_token, true)
-                .map_err(|direct_error| format!(
-                    "OAuth refresh could not reach Google (configured network route: {environment_error}; direct route: {direct_error})"
-                )),
-        }
-    }
-
-    fn run_gemini_oauth_refresh(
-        client_id: &str,
-        refresh_token: &str,
-        bypass_proxy: bool,
-    ) -> Result<serde_json::Value, String> {
-        let mut command = std::process::Command::new("curl");
-        command
-            .arg("-sS")
-            .arg("--connect-timeout")
-            .arg("5")
-            .arg("--max-time")
-            .arg("20")
-            .arg("-X")
-            .arg("POST")
-            .arg("https://oauth2.googleapis.com/token")
-            .arg("--data-urlencode")
-            .arg("grant_type=refresh_token")
-            .arg("--data-urlencode")
-            .arg(format!("client_id={client_id}"))
-            .arg("--data-urlencode")
-            .arg(format!("refresh_token={refresh_token}"));
-        if bypass_proxy {
-            command.arg("--noproxy").arg("*");
-        } else if let Some(proxy) = Self::gemini_proxy_override() {
-            command.arg("--proxy").arg(proxy);
-        }
-        let output = command
-            .output()
-            .map_err(|error| format!("could not start refresh helper: {error}"))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("network helper failed: {}", stderr.trim()));
-        }
-        serde_json::from_slice(&output.stdout)
-            .map_err(|_| "Google returned a non-JSON refresh response".to_string())
-    }
-
-    fn persist_gemini_oauth_token(path: &str, token: &serde_json::Value) -> Result<(), String> {
-        let encoded = serde_json::to_vec(token)
-            .map_err(|_| "could not encode refreshed OAuth credentials".to_string())?;
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or_default();
-        let temporary_path = format!("{path}.refreshing-{}-{nonce}", std::process::id());
-        std::fs::write(&temporary_path, encoded)
-            .map_err(|_| "could not save refreshed OAuth credentials".to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&temporary_path, std::fs::Permissions::from_mode(0o600))
-                .map_err(|_| "could not secure refreshed OAuth credentials".to_string())?;
-        }
-        std::fs::rename(&temporary_path, path)
-            .map_err(|_| "could not replace refreshed OAuth credentials".to_string())
-    }
-
-    fn gemini_access_token_is_fresh(token: &serde_json::Value) -> bool {
-        let Some(expires_at) = token.get("expiresAt").and_then(|value| value.as_str()) else {
-            return false;
-        };
-        let Some(expires_unix) = Self::parse_rfc3339_utc(expires_at) else {
-            return false;
-        };
-        let now_unix = Self::current_unix_seconds();
-        // Match the App's 60-second safety window.
-        expires_unix.saturating_sub(now_unix) >= 60
-    }
-
-    fn gemini_access_token_is_unexpired(token: &serde_json::Value) -> bool {
-        Self::parse_rfc3339_utc(
-            token
-                .get("expiresAt")
-                .and_then(|value| value.as_str())
-                .unwrap_or(""),
-        )
-        .is_some_and(|expires_unix| expires_unix >= Self::current_unix_seconds())
-    }
-
     fn current_unix_seconds() -> i64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -8167,24 +6032,6 @@ impl GatewayServer {
         let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
         let days = era * 146_097 + doe - 719_468;
         Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
-    }
-
-    fn has_gemini_oauth_token_for_home(home: &str, handle: &str) -> bool {
-        if handle.trim().is_empty() {
-            return false;
-        }
-        let path =
-            format!("{home}/Library/Application Support/Tomo/gemini_oauth/{handle}.json");
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-            .and_then(|token| {
-                token
-                    .get("accessToken")
-                    .and_then(|value| value.as_str())
-                    .map(str::to_owned)
-            })
-            .is_some_and(|token| !token.trim().is_empty())
     }
 
     /// Scoped Gateway ids use a URL-safe account slug (for example
@@ -8360,28 +6207,6 @@ impl GatewayServer {
         format!("{provider}/{model}@{account_slug}")
     }
 
-    /// Cloud Code uses a routing suffix for tiered models. Keep it in the
-    /// protocol ID, but show every Gemini generation with a consistent
-    /// product name so future catalog additions need no source change.
-    fn google_model_display_name(model: &str) -> String {
-        let concise = model.trim_end_matches("-tiered");
-        concise
-            .split('-')
-            .map(|part| {
-                if part.chars().next().is_some_and(|character| character.is_ascii_digit()) {
-                    part.to_string()
-                } else {
-                    let mut letters = part.chars();
-                    match letters.next() {
-                        Some(first) => first.to_uppercase().collect::<String>() + letters.as_str(),
-                        None => String::new(),
-                    }
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
     fn get_dynamic_models_payload() -> serde_json::Value {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/qiizo".into());
         Self::get_dynamic_models_payload_for_home(&home)
@@ -8533,30 +6358,6 @@ impl GatewayServer {
             });
             models.extend(list);
         }
-    }
-
-    pub(crate) fn score_gemini_account(acc: &serde_json::Value) -> i64 {
-        if let Some(cooldown_str) = acc.get("cooldownResetsAt").and_then(|c| c.as_str()) {
-            if let Some(cooldown_sec) = Self::parse_rfc3339_utc(cooldown_str) {
-                let now_sec = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0);
-                if cooldown_sec > now_sec {
-                    return 0;
-                }
-            }
-        }
-        let five_hour = acc
-            .get("geminiFiveHourRemaining")
-            .and_then(|f| f.as_f64())
-            .unwrap_or(1.0);
-        let weekly = acc
-            .get("geminiWeeklyRemaining")
-            .and_then(|w| w.as_f64())
-            .unwrap_or(1.0);
-        let remaining = five_hour.min(weekly);
-        (remaining * 100.0).round().clamp(0.0, 100.0) as i64
     }
 
     pub(crate) fn score_deepseek_account(acc: &serde_json::Value) -> i64 {
@@ -8759,161 +6560,6 @@ impl GatewayServer {
                                         "permission_tier": plan,
                                         "quota_remaining": quota_desc,
                                         "description": format!("OpenAI {} [{}]", raw_mid, account_display)
-                                    }));
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 2. Group 2: Google Gemini Accounts (OAuth token + proxy enabled)
-                if let Some(accounts) = registry.get("geminiConnections").and_then(|a| a.as_array()) {
-                    if settings.is_provider_consolidated("google") {
-                        struct ConsolidatedGemini {
-                            account_count: usize,
-                            max_score: i64,
-                        }
-                        let mut gemini_models: Vec<(String, ConsolidatedGemini)> = Vec::new();
-
-                        for acc in accounts {
-                            let is_enabled = acc
-                                .get("isEnabled")
-                                .and_then(|e| e.as_bool())
-                                .unwrap_or(true);
-                            let handle = acc
-                                .get("credentialHandle")
-                                .and_then(|h| h.as_str())
-                                .unwrap_or("");
-                            let has_oauth_token = Self::has_gemini_oauth_token_for_home(home, handle);
-
-                            if !is_enabled
-                                || !has_oauth_token
-                                || acc.get("authenticationState").and_then(|s| s.as_str())
-                                    != Some("connected")
-                            {
-                                continue;
-                            }
-                            let score = Self::score_gemini_account(acc);
-                            let model_ids = acc
-                                .get("availableModelIDs")
-                                .and_then(|m| m.as_array())
-                                .cloned()
-                                .unwrap_or_default();
-                            for raw_mid in model_ids {
-                                let Some(mid) = raw_mid.as_str() else {
-                                    continue;
-                                };
-                                if mid.trim().is_empty() || mid.chars().any(char::is_whitespace) {
-                                    continue;
-                                }
-                                if let Some((_, info)) = gemini_models.iter_mut().find(|(m, _)| m == mid) {
-                                    info.account_count += 1;
-                                    info.max_score = info.max_score.max(score);
-                                } else {
-                                    gemini_models.push((
-                                        mid.to_string(),
-                                        ConsolidatedGemini {
-                                            account_count: 1,
-                                            max_score: score,
-                                        },
-                                    ));
-                                }
-                            }
-                        }
-
-                        for (mid, info) in gemini_models {
-                            let display_model = Self::google_model_display_name(&mid);
-                            models.push(serde_json::json!({
-                                "id": format!("google/{mid}"),
-                                "name": format!("Google · {display_model}"),
-                                "display_name": format!("Google · {display_model}"),
-                                "object": "model",
-                                "created": 1700000000,
-                                "provider": "Google Gemini",
-                                "owned_by": "google",
-                                "account": format!("整合 {} 个账号", info.account_count),
-                                "permission_tier": "高可用整合",
-                                "quota_remaining": format!("最高额度 {}%", info.max_score),
-                                "description": format!("Google {} [整合 {} 个账号]", mid, info.account_count)
-                            }));
-                        }
-                    } else {
-                        for acc in accounts {
-                            let is_enabled = acc
-                                .get("isEnabled")
-                                .and_then(|e| e.as_bool())
-                                .unwrap_or(true);
-                            let handle = acc
-                                .get("credentialHandle")
-                                .and_then(|h| h.as_str())
-                                .unwrap_or("");
-                            let has_oauth_token = Self::has_gemini_oauth_token_for_home(home, handle);
-
-                            if !is_enabled
-                                || !has_oauth_token
-                                || acc.get("authenticationState").and_then(|s| s.as_str())
-                                    != Some("connected")
-                            {
-                                continue;
-                            }
-                            let label = acc
-                                .get("label")
-                                .and_then(|l| l.as_str())
-                                .unwrap_or("gemini");
-                            let display_name = acc.get("displayName").and_then(|d| d.as_str());
-                            let email = acc.get("email").and_then(|e| e.as_str());
-                            let tier = acc
-                                .get("tier")
-                                .and_then(|t| t.as_str())
-                                .unwrap_or("Google OAuth");
-                            let five_hour = acc
-                                .get("geminiFiveHourRemaining")
-                                .and_then(|f| f.as_f64())
-                                .unwrap_or(1.0);
-                            let weekly = acc
-                                .get("geminiWeeklyRemaining")
-                                .and_then(|w| w.as_f64())
-                                .unwrap_or(1.0);
-                            let quota_desc =
-                                if (five_hour - 1.0).abs() < 0.001 && (weekly - 1.0).abs() < 0.001 {
-                                    "5h 配额充足".to_string()
-                                } else {
-                                    format!("5h: {:.0}%, 周: {:.0}%", five_hour * 100.0, weekly * 100.0)
-                                };
-
-                            let (slug_base, friendly_name) =
-                                Self::friendly_account_slug(display_name, email, label);
-                            let short_id = Self::connection_short_id(acc);
-                            let slug = format!("{slug_base}-google-{short_id}");
-                            let account_display = format!("{friendly_name} (Google · {short_id})");
-
-                            let model_ids = acc
-                                .get("availableModelIDs")
-                                .and_then(|models| models.as_array())
-                                .cloned()
-                                .unwrap_or_default();
-                            for raw_mid in model_ids {
-                                let Some(mid) = raw_mid.as_str() else {
-                                    continue;
-                                };
-                                if mid.trim().is_empty() || mid.chars().any(char::is_whitespace) {
-                                    continue;
-                                }
-                                let sid = Self::scoped_model_id("google", mid, &slug);
-                                let display_model = Self::google_model_display_name(mid);
-                                if !models.iter().any(|m: &serde_json::Value| m["id"] == sid) {
-                                    models.push(serde_json::json!({
-                                        "id": sid,
-                                        "name": format!("Google · {display_model}"),
-                                        "display_name": format!("Google · {display_model}"),
-                                        "object": "model",
-                                        "created": 1700000000,
-                                        "provider": "Google Gemini",
-                                        "owned_by": "google",
-                                        "account": account_display,
-                                        "permission_tier": tier,
-                                        "quota_remaining": quota_desc,
-                                        "description": format!("Google {} [{}]", mid, account_display)
                                     }));
                                 }
                             }

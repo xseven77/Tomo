@@ -92,7 +92,6 @@ struct AccountConnectionsModalView: View {
         .accessibilityLabel("添加账号或 API Key")
         .onDisappear {
             store.cancelCurrentCodexOAuth()
-            store.cancelCurrentGeminiOAuth()
         }
         .onAppear {
             guard let editing else { return }
@@ -194,21 +193,6 @@ struct AccountConnectionsModalView: View {
                     resetFields()
                     Task {
                         if await store.addCodexAccount() {
-                            onClose()
-                        }
-                    }
-                }
-                connectionOption(
-                    asset: .googleGemini,
-                    title: "添加 Gemini 账号",
-                    subtitle: "使用 Google OAuth 官方授权",
-                    isOAuthInProgress: store.isGeminiOAuthInProgress,
-                    supportsOAuthCancellation: true,
-                    onCancelOAuth: { store.cancelCurrentGeminiOAuth() }
-                ) {
-                    resetFields()
-                    Task {
-                        if await store.addGeminiAccount() {
                             onClose()
                         }
                     }
